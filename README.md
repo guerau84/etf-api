@@ -16,6 +16,7 @@ There are two versions of the software: one in Italian and one in English. Only 
 - Structured data access via `getDataDict()` (dict / JSON-serializable)
 - Optional persistence of each scrape on an external **PostgreSQL** database (Aiven.io)
 - Public JSON **HTTP API** (FastAPI) with caching, CORS and rate limiting
+- Additional Amundi ETF provider exposed at `GET /amundi/{isin}`
 
 ## Issues
 - Unfortunately, it's not possible to determine if an ISIN exists or not. If the ISIN does not exist, the program will encounter a general error.
@@ -98,6 +99,8 @@ import postgres_store
 postgres_store.init_schema()            # creates the tables (idempotent)
 postgres_store.store_etf(data)          # upsert one scrape (data = getDataDict output)
 postgres_store.get_etf("IE00B4L5Y983", "en")  # read the latest snapshot back
+postgres_store.store_amundi_snapshot(data)    # upsert one normalized Amundi document
+postgres_store.get_amundi_snapshot("LU1681043599", "en")  # read it back
 postgres_store.history("IE00B4L5Y983")         # all stored scrapes (trend analysis)
 postgres_store.close_pool()             # close the pool on shutdown
 ```
@@ -120,6 +123,7 @@ at the store boundary, so the JSON response shape does not change.
 | `etf_countries` | top 5 countries, ranked | `(isin, language, rank)` |
 | `etf_sectors` | top 5 sectors, ranked | `(isin, language, rank)` |
 | `scrape_history` | one row per scrape | `id` (uuid4 hex) |
+| `amundi_snapshots` | one normalized Amundi document per ISIN+language | `(isin, language)` |
 
 
 ## HTTP API (FastAPI)
@@ -144,10 +148,11 @@ uvicorn api:app --app-dir src --reload
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | Service info + link to `/docs` |
-| GET | `/health` | `{status, database_configured, database, cache_ttl, version}` |
+| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, version}` |
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
+| GET | `/amundi/{isin}` | Structured ETF data from Amundi |
 
 `/etf/{isin}` query parameters:
 
@@ -157,7 +162,7 @@ uvicorn api:app --app-dir src --reload
 | `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
 | `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
 
-### Examples
+### JustETF examples
 ```bash
 curl -s "http://localhost:8000/etf/IE00B4L5Y983?language=en" | jq
 curl -s -i "http://localhost:8000/etf/IE00B4L5Y983?fresh=true"
@@ -173,25 +178,69 @@ Successful `/etf/{isin}` responses carry metadata headers:
 | `Cache-Control` | `public, max-age=<remaining TTL>` |
 | `Access-Control-Expose-Headers` | Exposes `X-Data-Source` and `X-Cached-At` to browsers |
 
+### Amundi endpoint
+
+`GET /amundi/{isin}` retrieves the same kind of information directly from
+Amundi's ETF API. It is independent from `/etf/{isin}`; a failure on one source
+never affects the other.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Selects the `investment_objective` text (for example `en`, `it`, `en-uk`); falls back to `Accept-Language`, then `en` |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full Amundi position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/amundi/LU1681043599?language=en" | jq
+curl -s "http://localhost:8000/amundi/LU1681043599?composition=true" | jq
+curl -s -i "http://localhost:8000/amundi/LU1681043599?fresh=true"
+```
+
+The response contains `isin`, `product_id`, `name`, `ticker`, `url`,
+`language`, `investment_objective`, `characteristics`, `num_holdings`,
+`top_10_weight_pct`, `holdings`, `countries`, `sectors`, `fund_holdings`,
+`fund_countries`, `fund_sectors`, `performance`, `composition` and
+`scraped_at`. Weights are percentages rounded to two decimals.
+
+For a synthetic (swap-based) ETF Amundi returns two different compositions:
+
+- `holdings`, `countries`, `sectors` and `top_10_weight_pct` come from the
+  **index** breakdown (`INDEX_*`), so they are comparable with the JustETF
+  endpoint.
+- `fund_holdings`, `fund_countries` and `fund_sectors` come from the **fund**
+  breakdown (`FUND_*`), which reflects the swap basket actually held.
+
+Both are returned; neither overwrites the other. `composition=true` adds the
+full instrument list with date, type, ISIN, name, weight, currency, sector,
+country and country of risk.
+
+The Amundi endpoint uses the same metadata headers, cache-first strategy,
+per-key locking and shared upstream concurrency budget as `/etf/{isin}`.
+
 ### Cache and concurrency
 1. **PostgreSQL snapshot** — if `scraped_at` is within `ETF_API_CACHE_TTL` it is
-   served instantly (`X-Data-Source: cache`).
-2. **In-memory cache** — parsed pages are kept per process with the same TTL.
-3. **Live scrape** — only when both caches are stale; the result is stored in
-   PostgreSQL best-effort. A database outage never breaks `/etf/{isin}`.
+   served instantly (`X-Data-Source: cache`). JustETF snapshots live in `etfs`;
+   Amundi snapshots live in `amundi_snapshots`.
+2. **In-memory cache** — parsed pages/documents are kept per process and per
+   source with the same TTL.
+3. **Live fetch** — only when both caches are stale; the result is stored in
+   PostgreSQL best-effort. A database outage never breaks `/etf/{isin}` or
+   `/amundi/{isin}`.
 
-Simultaneous requests for the same `(isin, language)` are serialized to avoid
-cache stampedes, and at most `ETF_API_SCRAPE_CONCURRENCY` upstream scrapes run
-at once. If the queue is saturated the API returns `503` with `Retry-After`.
+Simultaneous requests for the same `(source, isin, language)` are serialized to
+avoid cache stampedes, and at most `ETF_API_SCRAPE_CONCURRENCY` upstream requests
+run at once. If the queue is saturated the API returns `503` with `Retry-After`.
 
 ### Status codes
 | Case | HTTP |
 |------|------|
 | Invalid ISIN format / unsupported language | `400` |
-| ISIN not on JustETF | `404` |
-| JustETF timeout | `504` |
-| Other upstream failure (403/5xx/network) | `502` |
+| ISIN not on JustETF or Amundi | `404` |
+| JustETF or Amundi timeout | `504` |
+| Other upstream failure (403/5xx/network/malformed) | `502` |
 | Database unavailable on `/etf/{isin}/history` | `503` |
+| Upstream queue saturated | `503` + `Retry-After` |
 | Rate limit exceeded | `429` + `Retry-After` |
 | Unexpected error | `500` (no traceback leaked) |
 
@@ -207,6 +256,9 @@ the real environment:
 | `ETF_API_UPSTREAM_TIMEOUT` | `15` | JustETF request timeout in seconds |
 | `ETF_API_CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 | `ETF_API_TRUST_PROXY` | `false` | Honour `X-Forwarded-For` behind a proxy |
+| `AMUNDI_API_TIMEOUT` | `30` | Amundi request timeout in seconds |
+| `AMUNDI_PAYLOAD_FILE` | — | JSON payload merged over the curated Amundi payload |
+| `AMUNDI_CA_BUNDLE` | — | Custom CA bundle for Amundi TLS (certifi is the default) |
 | `DATABASE_URL` | — | Aiven Service URI (or `PGHOST`/`PG*` fallback) |
 | `DB_POOL_MIN` | `1` | Minimum pooled PostgreSQL connections |
 | `DB_POOL_MAX` | `5` | Maximum pooled PostgreSQL connections |
@@ -230,9 +282,10 @@ the real environment:
 ### Tests
 ```bash
 pip install -r requirements-dev.txt
-pytest tests
+python -m pytest tests
 ```
-The tests are network-free: the scraper and PostgreSQL store are mocked.
+The tests are network-free: the scraper, Amundi client and PostgreSQL store are
+mocked.
 Set `POSTGRES_TEST_DATABASE_URL` to also run the opt-in integration test
 against a real database.
 
