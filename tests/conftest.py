@@ -107,11 +107,14 @@ def reset_state():
     `db_store.is_configured()` return False, so no test can reach a real
     database even if the developer has a `.env` file in the project root.
     """
+    import amundi_client
     import JustETFScraper_modern as scraper
 
     scraper.clear_cache()
+    amundi_client.clear_cache()
     yield
     scraper.clear_cache()
+    amundi_client.clear_cache()
 
 
 @pytest.fixture

@@ -1,0 +1,517 @@
+{
+  "products": [
+    {
+      "productId": "LU1681043599",
+      "characteristics": {
+        "ISIN": "LU1681043599",
+        "SHARE_MARKETING_NAME": "Amundi MSCI World Swap UCITS ETF EUR Acc",
+        "TER": 0.38,
+        "AUM": 7049062484.9351,
+        "BENCHMARK_NAME": "MSCI Daily Net TR World Euro",
+        "INVESTMENT_OBJECTIVE": [
+          {
+            "content": "Der Amundi MSCI World Swap UCITS ETF EUR Acc zielt darauf ab, die Wertentwicklung des MSCI Daily Net TR World Euro (der „Index“) so genau wie möglich nachzubilden, unabhängig davon, ob es sich um einen steigenden oder fallenden Trend handelt, und den Tracking Error zwischen dem Nettoinventarwert des Teilfonds und der Wertentwicklung des Index zu minimieren. Der unter normalen Marktbedingungen erwartete Tracking Error ist im Fondsprospekt angegeben. Weitere Informationen finden Sie im Fondsprospekt oder Basisinformationsblatt (KID).",
+            "language": "DE"
+          },
+          {
+            "content": "Amundi MSCI World Swap UCITS ETF EUR Acc seeks to replicate, as closely as possible, whether the trend is rising or falling, the performance of the MSCI Daily Net TR World Euro (the Index), and to minimize the tracking error between the net asset value of the Sub-Fund and the performance of the Index. The anticipated level of tracking error, under normal market conditions, is indicated in the prospectus of the Sub-Fund. For further information, please refer to the fund prospectus or KID.",
+            "language": "EN"
+          },
+          {
+            "content": "Amundi MSCI World Swap UCITS ETF EUR Acc seeks to replicate, as closely as possible, whether the trend is rising or falling, the performance of the MSCI Daily Net TR World Euro (the Index), and to minimize the tracking error between the net asset value of the Sub-Fund and the performance of the Index. The anticipated level of tracking error, under normal market conditions, is indicated in the prospectus of the Sub-Fund. For further information, please refer to the fund prospectus or KIID.",
+            "language": "EN-UK"
+          },
+          {
+            "content": "Amundi MSCI World Swap UCITS ETF EUR Acc tiene como objetivo replicar lo más exacto posible, tanto si la tendencia es alcista como bajista, la evolución del MSCI Daily Net TR World Euro (el «Índice»), y minimizar el error de seguimiento entre el valor liquidativo del Subfondo y la rentabilidad del Índice. El nivel anticipado del tracking error, en condiciones de mercado normales, se indica en el folleto del Subfondo. Para obtener más información, consulte el folleto del fondo o el KID.",
+            "language": "ES"
+          },
+          {
+            "content": "Amundi MSCI World Swap UCITS ETF EUR Acc a pour objectif de répliquer au plus près, que la tendance soit à la hausse ou à la baisse, la performance de l’indice MSCI Daily Net TR World Euro (l’« Indice »), et de minimiser l’écart de suivi entre la valeur nette des actifs du Compartiment et la performance de l’Indice. Le niveau anticipé de l’écart de suivi, dans des conditions de marché normales, est indiqué dans le prospectus du Compartiment. Pour plus d'information, veuillez-vous reporter au prospectus du fonds ou au DIC.",
+            "language": "FR"
+          },
+          {
+            "content": "Amundi MSCI World Swap UCITS ETF EUR Acc ha l'obiettivo di replicare il più fedelmente possibile, sia al rialzo che al ribasso, la performance dell' MSCI Daily Net TR World Euro (l'«Indice»), e di minimizzare il tracking error tra il valore netto degli attivi del Compartimento e la performance dell'Indice. Il livello anticipato del tracking error, in condizioni di mercato normali, è indicato nel prospetto del Comparto. Per maggiori informazioni, si rimanda al prospetto del fondo o al KID.",
+            "language": "IT"
+          }
+        ],
+        "REPLICATION_METHODOLOGY": "Indirect (Unfunded swap)",
+        "DISTRIBUTION_POLICY": "Capitalisation",
+        "FUND_SFDR_CLASSIFICATION": "Article 6",
+        "CURRENCY": "EUR",
+        "CURRENCY_HEDGE": false,
+        "SRRI": 5,
+        "LAUNCH_DATE": "2018-04-17",
+        "FUND_ISSUER": "AMUNDI",
+        "ASSET_CLASS": "Equity",
+        "SUBASSET_CLASS": "",
+        "STRATEGY": "",
+        "FUND_LEGAL_FORM": "SICAV",
+        "FUND_AUM": 7606394118.474232
+      },
+      "productType": "PRODUCT",
+      "currencies": {
+        "CURRENCY": "EUR",
+        "BASE_CURRENCY": "EUR",
+        "INDEX_CURRENCY": "EUR"
+      },
+      "metrics": [
+        {
+          "period": "ONE_YEAR",
+          "indicator": "shareAnnualizedPerformance",
+          "value": 0.16804447545305168
+        },
+        {
+          "period": "THREE_YEARS",
+          "indicator": "shareAnnualizedPerformance",
+          "value": 0.1713434062516488
+        },
+        {
+          "period": "FIVE_YEARS",
+          "indicator": "shareAnnualizedPerformance",
+          "value": 0.11091661187483792
+        },
+        {
+          "period": "TEN_YEARS",
+          "indicator": "shareAnnualizedPerformance",
+          "value": 0.12168167578260558
+        },
+        {
+          "period": "ONE_YEAR",
+          "indicator": "benchmarkAnnualizedPerformance",
+          "value": 0.17212004765470978
+        },
+        {
+          "period": "THREE_YEARS",
+          "indicator": "benchmarkAnnualizedPerformance",
+          "value": 0.17476673548888777
+        },
+        {
+          "period": "FIVE_YEARS",
+          "indicator": "benchmarkAnnualizedPerformance",
+          "value": 0.11337104093596939
+        },
+        {
+          "period": "TEN_YEARS",
+          "indicator": "benchmarkAnnualizedPerformance",
+          "value": 0.12341922623027357
+        }
+      ],
+      "historics": [],
+      "passportingCountries": null,
+      "composition": {
+        "totalNumberOfInstruments": 168,
+        "compositionData": [
+          {
+            "compositionCharacteristics": {
+              "date": "2026-12-02",
+              "quantity": 545325.0,
+              "bbg": "ASML NA",
+              "name": "ASML HOLDING NV",
+              "weight": 0.08708253772023468,
+              "currency": "EUR",
+              "type": "EQUITY_ORDINARY",
+              "sector": "Information Technology",
+              "isin": "NL0010273215",
+              "countryOfRisk": "Netherlands"
+            },
+            "weight": 0.08708253772023468
+          },
+          {
+            "compositionCharacteristics": {
+              "date": "2026-12-02",
+              "quantity": 3188753.0000000005,
+              "bbg": "AIR FP",
+              "name": "AIRBUS SE PARIS",
+              "weight": 0.0854304876545796,
+              "currency": "EUR",
+              "type": "EQUITY_ORDINARY",
+              "sector": "Industrials",
+              "isin": "NL0000235190",
+              "countryOfRisk": "France"
+            },
+            "weight": 0.0854304876545796
+          },
+          {
+            "compositionCharacteristics": {
+              "date": "2026-12-02",
+              "quantity": 4037076.0,
+              "bbg": "ENR GY",
+              "name": "SIEMENS ENERGY AG",
+              "weight": 0.06866382532811197,
+              "currency": "EUR",
+              "type": "EQUITY_ORDINARY",
+              "sector": "Industrials",
+              "isin": "DE000ENER6Y0",
+              "countryOfRisk": "Germany"
+            },
+            "weight": 0.06866382532811197
+          }
+        ]
+      },
+      "breakDowns": [
+        {
+          "aggregationField": "FUND_TOP10",
+          "breakDownData": [
+            {
+              "aggregationName": "ASML HOLDING NV",
+              "weight": 0.0,
+              "adjustedWeight": 0.08708253772023,
+              "additionalProperties": {
+                "quantity": 545325.0,
+                "bbg": "ASML NA",
+                "currency": "EUR",
+                "sector": "Information Technology",
+                "isin": "NL0010273215",
+                "countryOfRisk": "Netherlands"
+              }
+            },
+            {
+              "aggregationName": "AIRBUS SE PARIS",
+              "weight": 0.0,
+              "adjustedWeight": 0.08543048765458,
+              "additionalProperties": {
+                "quantity": 3188753.0000000005,
+                "bbg": "AIR FP",
+                "currency": "EUR",
+                "sector": "Industrials",
+                "isin": "NL0000235190",
+                "countryOfRisk": "France"
+              }
+            },
+            {
+              "aggregationName": "SIEMENS ENERGY AG",
+              "weight": 0.0,
+              "adjustedWeight": 0.06866382532811,
+              "additionalProperties": {
+                "quantity": 4037076.0,
+                "bbg": "ENR GY",
+                "currency": "EUR",
+                "sector": "Industrials",
+                "isin": "DE000ENER6Y0",
+                "countryOfRisk": "Germany"
+              }
+            },
+            {
+              "aggregationName": "ALLIANZ SE-REG",
+              "weight": 0.0,
+              "adjustedWeight": 0.05348675036773,
+              "additionalProperties": {
+                "quantity": 860589.0,
+                "bbg": "ALV GY",
+                "currency": "EUR",
+                "sector": "Financials",
+                "isin": "DE0008404005",
+                "countryOfRisk": "Germany"
+              }
+            },
+            {
+              "aggregationName": "SAP SE / XETRA",
+              "weight": 0.0,
+              "adjustedWeight": 0.04241182828137,
+              "additionalProperties": {
+                "quantity": 1696246.0,
+                "bbg": "SAP GY",
+                "currency": "EUR",
+                "sector": "Information Technology",
+                "isin": "DE0007164600",
+                "countryOfRisk": "Germany"
+              }
+            },
+            {
+              "aggregationName": "BAYER AG-REG",
+              "weight": 0.0,
+              "adjustedWeight": 0.03888455806323,
+              "additionalProperties": {
+                "quantity": 5387547.0,
+                "bbg": "BAYN GY",
+                "currency": "EUR",
+                "sector": "Health Care",
+                "isin": "DE000BAY0017",
+                "countryOfRisk": "Germany"
+              }
+            },
+            {
+              "aggregationName": "INFINEON TECHNOLOGIES AG",
+              "weight": 0.0,
+              "adjustedWeight": 0.03877333193448,
+              "additionalProperties": {
+                "quantity": 6411791.0,
+                "bbg": "IFX GY",
+                "currency": "EUR",
+                "sector": "Information Technology",
+                "isin": "DE0006231004",
+                "countryOfRisk": "Germany"
+              }
+            },
+            {
+              "aggregationName": "ELI LILLY & CO",
+              "weight": 0.0,
+              "adjustedWeight": 0.03098365926834,
+              "additionalProperties": {
+                "quantity": 180319.0,
+                "bbg": "LLY UN",
+                "currency": "USD",
+                "sector": "Health Care",
+                "isin": "US5324571083",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "ING GROEP NV",
+              "weight": 0.0,
+              "adjustedWeight": 0.02669515861498,
+              "additionalProperties": {
+                "quantity": 7167541.0,
+                "bbg": "INGA NA",
+                "currency": "EUR",
+                "sector": "Financials",
+                "isin": "NL0011821202",
+                "countryOfRisk": "Netherlands"
+              }
+            },
+            {
+              "aggregationName": "DHL GROUP (XETRA)",
+              "weight": 0.0,
+              "adjustedWeight": 0.02368253958189,
+              "additionalProperties": {
+                "quantity": 3003888.0,
+                "bbg": "DHL GY",
+                "currency": "EUR",
+                "sector": "Industrials",
+                "isin": "DE0005552004",
+                "countryOfRisk": "Germany"
+              }
+            }
+          ]
+        },
+        {
+          "aggregationField": "FUND_SECTORS",
+          "breakDownData": [
+            {
+              "aggregationName": "Information Technology",
+              "weight": 0.26151452434029,
+              "adjustedWeight": 0.26151452434029,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "Industrials",
+              "weight": 0.22349034329875,
+              "adjustedWeight": 0.22349034329875,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "Financials",
+              "weight": 0.18953765525623,
+              "adjustedWeight": 0.18953765525623,
+              "additionalProperties": null
+            }
+          ]
+        },
+        {
+          "aggregationField": "FUND_COUNTRIES",
+          "breakDownData": [
+            {
+              "aggregationName": "Germany",
+              "weight": 0.33114007517519,
+              "adjustedWeight": 0.33114007517519,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "United States",
+              "weight": 0.18444202894224,
+              "adjustedWeight": 0.18444202894224,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "France",
+              "weight": 0.17793768348969,
+              "adjustedWeight": 0.17793768348969,
+              "additionalProperties": null
+            }
+          ]
+        },
+        {
+          "aggregationField": "INDEX_TOP10",
+          "breakDownData": [
+            {
+              "aggregationName": "APPLE INC",
+              "weight": 0.0,
+              "adjustedWeight": 0.05871972823837,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "AAPL UW",
+                "currency": "USD",
+                "sector": "Information Technology",
+                "isin": "US0378331005",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "NVIDIA CORP",
+              "weight": 0.0,
+              "adjustedWeight": 0.03982378921486,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "NVDA UW",
+                "currency": "USD",
+                "sector": "Information Technology",
+                "isin": "US67066G1040",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "MICROSOFT CORP",
+              "weight": 0.0,
+              "adjustedWeight": 0.03853988653784,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "MSFT UW",
+                "currency": "USD",
+                "sector": "Information Technology",
+                "isin": "US5949181045",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "AMAZON.COM INC",
+              "weight": 0.0,
+              "adjustedWeight": 0.02921153237248,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "AMZN UW",
+                "currency": "USD",
+                "sector": "Consumer Discretionary",
+                "isin": "US0231351067",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "ALPHABET INC CL A",
+              "weight": 0.0,
+              "adjustedWeight": 0.01961920599878,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "GOOGL UW",
+                "currency": "USD",
+                "sector": "Communication Services",
+                "isin": "US02079K3059",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "BROADCOM INC",
+              "weight": 0.0,
+              "adjustedWeight": 0.01769579018576,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "AVGO UW",
+                "currency": "USD",
+                "sector": "Information Technology",
+                "isin": "US11135F1012",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "META PLATFORMS INC-CLASS A",
+              "weight": 0.0,
+              "adjustedWeight": 0.01634357499778,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "META UW",
+                "currency": "USD",
+                "sector": "Communication Services",
+                "isin": "US30303M1027",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "ALPHABET INC CL C",
+              "weight": 0.0,
+              "adjustedWeight": 0.0155381122859,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "GOOG UW",
+                "currency": "USD",
+                "sector": "Communication Services",
+                "isin": "US02079K1079",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "TESLA INC",
+              "weight": 0.0,
+              "adjustedWeight": 0.01394967364573,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "TSLA UW",
+                "currency": "USD",
+                "sector": "Consumer Discretionary",
+                "isin": "US88160R1014",
+                "countryOfRisk": "United States"
+              }
+            },
+            {
+              "aggregationName": "ELI LILLY & CO",
+              "weight": 0.0,
+              "adjustedWeight": 0.01293960122652,
+              "additionalProperties": {
+                "quantity": 0.0,
+                "bbg": "LLY UN",
+                "currency": "USD",
+                "sector": "Health Care",
+                "isin": "US5324571083",
+                "countryOfRisk": "United States"
+              }
+            }
+          ]
+        },
+        {
+          "aggregationField": "INDEX_SECTORS",
+          "breakDownData": [
+            {
+              "aggregationName": "Information Technology",
+              "weight": 0.27852142220804,
+              "adjustedWeight": 0.27852142220804,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "Financials",
+              "weight": 0.16412175889134,
+              "adjustedWeight": 0.16412175889134,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "Industrials",
+              "weight": 0.11015797292814,
+              "adjustedWeight": 0.11015797292814,
+              "additionalProperties": null
+            }
+          ]
+        },
+        {
+          "aggregationField": "INDEX_COUNTRIES",
+          "breakDownData": [
+            {
+              "aggregationName": "United States",
+              "weight": 0.72809393599298,
+              "adjustedWeight": 0.72809393599298,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "Japan",
+              "weight": 0.05617346194534,
+              "adjustedWeight": 0.05617346194534,
+              "additionalProperties": null
+            },
+            {
+              "aggregationName": "United Kingdom",
+              "weight": 0.03555761453039,
+              "adjustedWeight": 0.03555761453039,
+              "additionalProperties": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
