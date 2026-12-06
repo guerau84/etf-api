@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """
-api_service - business logic for the JustETF HTTP API.
+api_service - business logic for the JustETF and Amundi HTTP API.
 
 This module deliberately does not import FastAPI: it can be used (and tested)
-without the web framework. It implements the cache-first strategy:
+without the web framework. It implements the cache-first strategy for both
+sources:
 
 1. PostgreSQL persistent snapshot (fresh within the TTL) -> instant response
-2. In-memory scraper cache (fresh within the TTL)       -> no network
-3. Live JustETF scrape                                  -> store best-effort
+2. In-memory provider cache (fresh within the TTL)      -> no network
+3. Live JustETF scrape or Amundi request                -> store best-effort
 
 Additional concurrency controls:
-- a per-(isin, language) lock to prevent cache stampedes
-- a global semaphore limiting concurrent upstream scrapes
+- a per-(source, isin, language) lock to prevent cache stampedes
+- a global semaphore limiting concurrent upstream requests
 
 Failures are raised as typed exceptions; `api.py` maps them to HTTP status
-codes. The database is always best-effort: an outage never breaks `/etf`.
+codes. The database is always best-effort: an outage never breaks `/etf` or
+`/amundi`.
 """
 import logging
 import os
@@ -27,6 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # picks up ETF_API_* settings from the same file.
 import postgres_store as db_store  # noqa: E402  (import order is intentional)
 import JustETFScraper_modern as scraper  # noqa: E402
+import amundi_client  # noqa: E402
 
 logger = logging.getLogger("justetf.api")
 
@@ -69,12 +72,13 @@ class DatabaseUnavailableError(Exception):
 
 _scrape_semaphore = threading.BoundedSemaphore(SCRAPE_CONCURRENCY)
 
-_key_locks: Dict[Tuple[str, str], threading.Lock] = {}
+_key_locks: Dict[Tuple[str, str, str], threading.Lock] = {}
 _key_locks_guard = threading.Lock()
 
 
-def _get_key_lock(isin: str, language: str) -> threading.Lock:
-    key = (isin.upper(), language.lower())
+def _get_key_lock(isin: str, language: str,
+                  source: str = "justetf") -> threading.Lock:
+    key = (source, isin.upper(), language.lower())
     with _key_locks_guard:
         lock = _key_locks.get(key)
         if lock is None:
@@ -179,6 +183,38 @@ def _db_store(data: Dict) -> None:
                        data.get("isin"), data.get("language"), exc_info=True)
 
 
+def _db_get_amundi(isin: str, language: str) -> Optional[Dict]:
+    """Read an Amundi snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_amundi_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_amundi_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_amundi_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_amundi(data: Dict) -> None:
+    """Persist an Amundi snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_amundi_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_amundi_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_amundi_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
 def close_store() -> None:
     """Close the database pool on application shutdown. Never raises."""
     try:
@@ -255,6 +291,66 @@ def get_etf(isin: str, language: str, fresh: bool = False,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_amundi(isin: str, language: str = "en", fresh: bool = False,
+               max_age: Optional[int] = None,
+               include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return an Amundi ETF snapshot using the same cache-first strategy.
+
+    Order: PostgreSQL snapshot, Amundi in-memory cache, live Amundi call.
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").upper()
+    language = (language or "en").lower()
+    amundi_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_amundi(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    amundi_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    # Serialize per (source, isin, language) so Amundi and JustETF requests
+    # for the same ISIN do not block each other, then share the upstream
+    # concurrency budget.
+    lock = _get_key_lock(isin, language, source="amundi")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = amundi_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_amundi(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            amundi_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -288,5 +384,7 @@ def health() -> Dict[str, Any]:
         "database_configured": db_store.is_configured(),
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
+        "sources": ["justetf", "amundi"],
+        "amundi_timeout": amundi_client.timeout_seconds(),
         "version": API_VERSION,
     }

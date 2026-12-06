@@ -35,6 +35,39 @@ def _cors_origins():
     return origins or ["*"]
 
 
+def _resolve_any_language(language: Optional[str],
+                          accept_language: Optional[str]) -> str:
+    """
+    Resolve the Amundi language without restricting it to JustETF's set.
+
+    Explicit `?language=` wins. Otherwise the highest-quality Accept-Language
+    tag is used (primary subtag only), falling back to "en".
+    """
+    if language:
+        return language.lower()
+    if accept_language:
+        candidates = []
+        for index, part in enumerate(accept_language.split(",")):
+            pieces = part.split(";")
+            tag = pieces[0].strip().lower()
+            if not tag or tag == "*":
+                continue
+            quality = 1.0
+            for piece in pieces[1:]:
+                piece = piece.strip()
+                if piece.startswith("q="):
+                    try:
+                        quality = float(piece[2:])
+                    except ValueError:
+                        quality = 0.0
+            candidates.append((-quality, index, tag))
+        for _, _, tag in sorted(candidates):
+            primary = tag.split("-")[0]
+            if primary:
+                return primary
+    return "en"
+
+
 def _resolve_language(language: Optional[str],
                       accept_language: Optional[str]) -> str:
     """
@@ -86,11 +119,13 @@ router = APIRouter()
 def root():
     """Basic service information."""
     return {
-        "name": "JustETF Scraper API",
+        "name": "ETF Data API",
         "version": VERSION,
         "docs": "/docs",
         "openapi": "/openapi.json",
-        "endpoints": ["/health", "/languages", "/etf/{isin}", "/etf/{isin}/history"],
+        "sources": ["justetf", "amundi"],
+        "endpoints": ["/health", "/languages", "/etf/{isin}",
+                      "/etf/{isin}/history", "/amundi/{isin}"],
     }
 
 
@@ -123,6 +158,39 @@ def get_etf(request: Request,
         language, request.headers.get("accept-language"))
     result = api_service.get_etf(
         isin, resolved_language, fresh=fresh, max_age=max_age)
+
+    response = JSONResponse(result["data"])
+    response.headers["X-Data-Source"] = result["source"]
+    if result["source"] == "cache" and result.get("cached_at"):
+        response.headers["X-Cached-At"] = result["cached_at"]
+    response.headers["Cache-Control"] = (
+        f"public, max-age={result['remaining_ttl']}")
+    response.headers["Access-Control-Expose-Headers"] = (
+        "X-Data-Source, X-Cached-At")
+    return response
+
+
+@router.get("/amundi/{isin}")
+def get_amundi(request: Request,
+               isin: str,
+               language: Optional[str] = None,
+               fresh: bool = False,
+               max_age: Optional[int] = Query(None, ge=0, le=86400),
+               composition: bool = False):
+    """
+    Return structured ETF data from Amundi.
+
+    - `language`: selects the investment objective text; falls back to
+      Accept-Language, then "en"
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full Amundi composition list
+    """
+    resolved_language = _resolve_any_language(
+        language, request.headers.get("accept-language"))
+    result = api_service.get_amundi(
+        isin, resolved_language, fresh=fresh, max_age=max_age,
+        include_composition=composition)
 
     response = JSONResponse(result["data"])
     response.headers["X-Data-Source"] = result["source"]
@@ -206,10 +274,10 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     """Build a fresh FastAPI application (useful for tests)."""
     application = FastAPI(
-        title="JustETF Scraper API",
+        title="ETF Data API",
         description=(
-            "Structured JSON API for JustETF data, backed by a PostgreSQL "
-            "cache with TTL and a live scraper fallback."
+            "Structured JSON API for JustETF and Amundi ETF data, backed by "
+            "a PostgreSQL cache with TTL and live upstream fallbacks."
         ),
         version=VERSION,
         lifespan=lifespan,
