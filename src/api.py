@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import api_service
+import blackrock_client
 import JustETFScraper_modern as scraper
 from rate_limit import RateLimitMiddleware
 
@@ -123,9 +124,10 @@ def root():
         "version": VERSION,
         "docs": "/docs",
         "openapi": "/openapi.json",
-        "sources": ["justetf", "amundi"],
+        "sources": ["justetf", "amundi", "blackrock"],
         "endpoints": ["/health", "/languages", "/etf/{isin}",
-                      "/etf/{isin}/history", "/amundi/{isin}"],
+                      "/etf/{isin}/history", "/amundi/{isin}",
+                      "/blackrock/{identifier}"],
     }
 
 
@@ -203,6 +205,41 @@ def get_amundi(request: Request,
     return response
 
 
+@router.get("/blackrock/{identifier}")
+def get_blackrock(request: Request,
+                  identifier: str,
+                  region: Optional[str] = None,
+                  language: Optional[str] = None,
+                  fresh: bool = False,
+                  max_age: Optional[int] = Query(None, ge=0, le=86400),
+                  composition: bool = False):
+    """
+    Return structured ETF data from BlackRock/iShares.
+
+    - `identifier`: ISIN (US... -> US catalog, other -> EMEA, with fallback)
+      or ticker (searched in both catalogs)
+    - `region`: `us` or `emea`; required when a ticker exists in both
+    - `language`: accepted for consistency; responses are always English
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full iShares position list
+    """
+    # English catalogs only in this change; the client returns language "en".
+    result = api_service.get_blackrock(
+        identifier, region=region, language="en", fresh=fresh,
+        max_age=max_age, include_composition=composition)
+
+    response = JSONResponse(result["data"])
+    response.headers["X-Data-Source"] = result["source"]
+    if result["source"] == "cache" and result.get("cached_at"):
+        response.headers["X-Cached-At"] = result["cached_at"]
+    response.headers["Cache-Control"] = (
+        f"public, max-age={result['remaining_ttl']}")
+    response.headers["Access-Control-Expose-Headers"] = (
+        "X-Data-Source, X-Cached-At")
+    return response
+
+
 @router.get("/etf/{isin}/history")
 def get_history(request: Request,
                 isin: str,
@@ -225,6 +262,10 @@ def get_history(request: Request,
 def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(scraper.InvalidISINError)
     async def invalid_isin_handler(request: Request, exc: Exception):
+        return _error(400, str(exc))
+
+    @app.exception_handler(blackrock_client.AmbiguousIdentifierError)
+    async def ambiguous_identifier_handler(request: Request, exc: Exception):
         return _error(400, str(exc))
 
     @app.exception_handler(scraper.UnsupportedLanguageError)
@@ -276,8 +317,9 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="ETF Data API",
         description=(
-            "Structured JSON API for JustETF and Amundi ETF data, backed by "
-            "a PostgreSQL cache with TTL and live upstream fallbacks."
+            "Structured JSON API for JustETF, Amundi and BlackRock/iShares "
+            "ETF data, backed by a PostgreSQL cache with TTL and live "
+            "upstream fallbacks."
         ),
         version=VERSION,
         lifespan=lifespan,

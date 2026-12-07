@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-api_service - business logic for the JustETF and Amundi HTTP API.
+api_service - business logic for the JustETF, Amundi and BlackRock HTTP API.
 
 This module deliberately does not import FastAPI: it can be used (and tested)
 without the web framework. It implements the cache-first strategy for both
@@ -8,15 +8,15 @@ sources:
 
 1. PostgreSQL persistent snapshot (fresh within the TTL) -> instant response
 2. In-memory provider cache (fresh within the TTL)      -> no network
-3. Live JustETF scrape or Amundi request                -> store best-effort
+3. Live JustETF scrape, Amundi or iShares request       -> store best-effort
 
 Additional concurrency controls:
 - a per-(source, isin, language) lock to prevent cache stampedes
 - a global semaphore limiting concurrent upstream requests
 
 Failures are raised as typed exceptions; `api.py` maps them to HTTP status
-codes. The database is always best-effort: an outage never breaks `/etf` or
-`/amundi`.
+codes. The database is always best-effort: an outage never breaks `/etf`,
+`/amundi` or `/blackrock`.
 """
 import logging
 import os
@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import postgres_store as db_store  # noqa: E402  (import order is intentional)
 import JustETFScraper_modern as scraper  # noqa: E402
 import amundi_client  # noqa: E402
+import blackrock_client  # noqa: E402
 
 logger = logging.getLogger("justetf.api")
 
@@ -215,6 +216,39 @@ def _db_store_amundi(data: Dict) -> None:
                        data.get("isin"), data.get("language"), exc_info=True)
 
 
+def _db_get_blackrock(isin: str, language: str) -> Optional[Dict]:
+    """Read a BlackRock snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_blackrock_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_blackrock_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_blackrock_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_blackrock(data: Dict) -> None:
+    """Persist a BlackRock snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_blackrock_snapshot(data) == -1:
+            logger.warning(
+                "PostgreSQL store_blackrock_snapshot failed for %s/%s",
+                data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_blackrock_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
 def close_store() -> None:
     """Close the database pool on application shutdown. Never raises."""
     try:
@@ -351,6 +385,80 @@ def get_amundi(isin: str, language: str = "en", fresh: bool = False,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_blackrock(identifier: str, region: Optional[str] = None,
+                  language: str = "en", fresh: bool = False,
+                  max_age: Optional[int] = None,
+                  include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a BlackRock/iShares snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, BlackRock in-memory cache, live iShares call.
+    `source_region` in the returned document is the catalog the product was
+    resolved from (`us` or `emea`); tickers are resolved through the cached
+    catalogs so the persistent snapshot can be keyed by ISIN.
+
+    Raises the scraper's typed ETFError subclasses (including
+    `AmbiguousIdentifierError`) and ServerBusyError.
+    """
+    identifier = (identifier or "").strip().upper()
+    # English catalogs only in this change: `language` is accepted for API
+    # consistency but the stored/returned document is always English, so the
+    # cache keys stay canonical.
+    language = "en"
+    blackrock_client.validate(identifier)
+    normalised_region = blackrock_client.normalise_region(region)
+
+    if blackrock_client.is_isin(identifier):
+        db_isin = identifier
+    else:
+        record, _source_region = blackrock_client.resolve(
+            identifier, region=normalised_region)
+        db_isin = (record.get("isin") or identifier).upper()
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_blackrock(db_isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    blackrock_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(db_isin, language, source="blackrock")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            data, fetched_at, from_cache = \
+                blackrock_client.get_product_with_meta(
+                    identifier, region=normalised_region, language=language,
+                    max_age=0 if fresh else ttl,
+                    include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_blackrock(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            blackrock_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -384,7 +492,8 @@ def health() -> Dict[str, Any]:
         "database_configured": db_store.is_configured(),
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
-        "sources": ["justetf", "amundi"],
+        "sources": ["justetf", "amundi", "blackrock"],
         "amundi_timeout": amundi_client.timeout_seconds(),
+        "blackrock_timeout": blackrock_client.timeout_seconds(),
         "version": API_VERSION,
     }
