@@ -38,6 +38,7 @@ Schema (tables):
 - etf_sectors     top 5 sectors,     keyed by (isin, language, rank)
 - scrape_history  one row per scrape (historical trend analysis)
 - amundi_snapshots one JSONB document per (isin, language) from Amundi
+- blackrock_snapshots one JSONB document per (isin, language) from BlackRock
 """
 import json
 import os
@@ -351,12 +352,21 @@ _SCHEMA_STATEMENTS = [
         scraped_at  TIMESTAMPTZ NOT NULL,
         PRIMARY KEY (isin, language)
     )""",
+    """CREATE TABLE IF NOT EXISTS blackrock_snapshots (
+        isin        TEXT NOT NULL,
+        language    TEXT NOT NULL,
+        data        JSONB NOT NULL,
+        scraped_at  TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (isin, language)
+    )""",
     """CREATE INDEX IF NOT EXISTS idx_etfs_scraped_at
         ON etfs (scraped_at)""",
     """CREATE INDEX IF NOT EXISTS idx_history_isin_lang_scraped
         ON scrape_history (isin, language, scraped_at DESC)""",
     """CREATE INDEX IF NOT EXISTS idx_amundi_snapshots_scraped_at
         ON amundi_snapshots (scraped_at)""",
+    """CREATE INDEX IF NOT EXISTS idx_blackrock_snapshots_scraped_at
+        ON blackrock_snapshots (scraped_at)""",
 ]
 
 
@@ -676,6 +686,97 @@ def get_amundi_snapshot(isin: str, language: str) -> Union[Dict, None, int]:
             return -1
     if not isinstance(document, dict):
         print("ERROR: Stored Amundi snapshot is not a JSON object")
+        return -1
+    document = dict(document)
+    document["scraped_at"] = _to_iso_utc(row["scraped_at"])
+    return document
+
+
+def store_blackrock_snapshot(data: Dict) -> int:
+    """
+    Persist one normalised BlackRock document as a JSONB snapshot.
+
+    Returns 0 on success, 0 (skipped, with a warning) when the database is not
+    configured, -1 on failure. Persistence is always best-effort for the API.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    if not isinstance(data, dict) or not data.get("isin") \
+            or not data.get("language"):
+        print("ERROR: store_blackrock_snapshot requires a dict with at least "
+              "'isin' and 'language'")
+        return -1
+
+    isin = str(data["isin"]).upper()
+    language = str(data["language"]).lower()
+    scraped_at = _to_timestamp(data.get("scraped_at"))
+    if scraped_at is None:
+        scraped_at = datetime.now(timezone.utc)
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO blackrock_snapshots "
+                    "(isin, language, data, scraped_at) "
+                    "VALUES (%s, %s, %s, %s) "
+                    "ON CONFLICT (isin, language) DO UPDATE SET "
+                    "data = EXCLUDED.data, scraped_at = EXCLUDED.scraped_at",
+                    (isin, language, Jsonb(data), scraped_at))
+        return 0
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while storing BlackRock snapshot: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while storing BlackRock snapshot: {e}")
+        return -1
+
+
+def get_blackrock_snapshot(isin: str, language: str) -> Union[Dict, None, int]:
+    """
+    Read the latest BlackRock snapshot for (isin, language).
+
+    Returns the JSON document with an ISO-8601 `scraped_at`, None when missing,
+    or -1 on failure. The document is stored whole, so the response shape is
+    preserved exactly across the database round-trip.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    isin = isin.upper()
+    language = language.lower()
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT data, scraped_at FROM blackrock_snapshots "
+                    "WHERE isin = %s AND language = %s",
+                    (isin, language))
+                row = cur.fetchone()
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while reading BlackRock snapshot: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while reading BlackRock snapshot: {e}")
+        return -1
+
+    if not row:
+        return None
+    document = row["data"]
+    if isinstance(document, str):
+        try:
+            document = json.loads(document)
+        except ValueError:
+            print("ERROR: Stored BlackRock snapshot is not valid JSON")
+            return -1
+    if not isinstance(document, dict):
+        print("ERROR: Stored BlackRock snapshot is not a JSON object")
         return -1
     document = dict(document)
     document["scraped_at"] = _to_iso_utc(row["scraped_at"])
