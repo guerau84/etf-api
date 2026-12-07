@@ -1,0 +1,96 @@
+{
+  "r": "ok",
+  "d": {
+    "products": [
+      {
+        "portfolioId": 239726,
+        "isin": "US4642872000",
+        "localExchangeTicker": "IVV",
+        "fundName": {"d": "iShares Core S&P 500 ETF"},
+        "productPageUrl": "/us/products/239726/ishares-core-sp-500-etf",
+        "ter": {"d": 0.03},
+        "aum": 505000000000.0,
+        "inceptionDate": "2000-05-15",
+        "assetClass": "Equity",
+        "subAssetClass": "Large Blend",
+        "aladdinRegion": "North America",
+        "country": "United States",
+        "marketType": "Developed",
+        "investmentStyle": "Large Blend",
+        "currency": "USD",
+        "domicile": "United States",
+        "productType": "ETF",
+        "benchmark": "S&P 500 Index",
+        "performance": {
+          "nav_annualized": {"1Y": 16.8, "3Y": 11.2, "5Y": 14.05, "10Y": 12.75},
+          "ytdReturn": 8.42
+        }
+      },
+      {
+        "portfolioId": 239710,
+        "isin": "US4642876555",
+        "localExchangeTicker": "IWM",
+        "fundName": "iShares Russell 2000 ETF",
+        "productPageUrl": "/us/products/239710/ishares-russell-2000-etf",
+        "ter": 0.19,
+        "aum": 62000000000.0,
+        "inceptionDate": "2000-05-22",
+        "assetClass": "Equity",
+        "subAssetClass": "Small Blend",
+        "aladdinRegion": "North America",
+        "country": "United States",
+        "marketType": "Developed",
+        "investmentStyle": "Small Blend",
+        "currency": "USD",
+        "domicile": "United States",
+        "productType": "ETF",
+        "benchmark": "Russell 2000 Index",
+        "performance": {
+          "nav_annualized": {"1Y": 9.1, "3Y": 4.2, "5Y": 7.0, "10Y": 7.8},
+          "ytdReturn": 3.15
+        }
+      },
+      {
+        "portfolioId": 239720,
+        "isin": "US4642874090",
+        "localExchangeTicker": "IWD",
+        "fundName": "iShares Russell 1000 Value ETF",
+        "productPageUrl": "/us/products/239720/ishares-russell-1000-value-etf",
+        "ter": 0.19,
+        "aum": 57000000000.0,
+        "inceptionDate": "2000-05-22",
+        "assetClass": "Equity",
+        "subAssetClass": "Large Value",
+        "aladdinRegion": "North America",
+        "country": "United States",
+        "marketType": "Developed",
+        "investmentStyle": "Large Value",
+        "currency": "USD",
+        "domicile": "United States",
+        "productType": "ETF",
+        "benchmark": "Russell 1000 Value Index",
+        "performance": {}
+      },
+      {
+        "portfolioId": 239730,
+        "isin": "IE00FALLBK01",
+        "localExchangeTicker": "FBKUS",
+        "fundName": "US-listed fund with a European ISIN",
+        "productPageUrl": "/us/products/239730/us-listed-european-isin-etf",
+        "ter": 0.1,
+        "aum": 5000000.0,
+        "inceptionDate": "2020-01-02",
+        "assetClass": "Equity",
+        "subAssetClass": "Large Blend",
+        "aladdinRegion": "Global",
+        "country": "United States",
+        "marketType": "Developed",
+        "investmentStyle": "Large Blend",
+        "currency": "USD",
+        "domicile": "United States",
+        "productType": "ETF",
+        "benchmark": "Example Index"
+      }
+    ]
+  }
+}

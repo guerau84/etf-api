@@ -39,6 +39,8 @@ class FakeCursor:
             self._rows = list(self.pool.history_rows)
         elif "FROM amundi_snapshots" in normalized:
             self._rows = list(self.pool.amundi_rows)
+        elif "FROM blackrock_snapshots" in normalized:
+            self._rows = list(self.pool.blackrock_rows)
         else:
             self._rows = []
 
@@ -88,6 +90,7 @@ class FakePool:
         self.sector_rows = []
         self.history_rows = []
         self.amundi_rows = []
+        self.blackrock_rows = []
 
     def connection(self):
         self.connections += 1
@@ -209,10 +212,11 @@ def test_init_schema_creates_tables_and_indexes(fake_pool):
     assert postgres_store.init_schema() == 0
 
     sql = [statement for statement, _ in fake_pool.statements]
-    assert sum("CREATE TABLE IF NOT EXISTS" in s for s in sql) == 6
-    assert sum("CREATE INDEX IF NOT EXISTS" in s for s in sql) == 3
-    assert sum("TIMESTAMPTZ" in s for s in sql) >= 6
+    assert sum("CREATE TABLE IF NOT EXISTS" in s for s in sql) == 7
+    assert sum("CREATE INDEX IF NOT EXISTS" in s for s in sql) == 4
+    assert sum("TIMESTAMPTZ" in s for s in sql) >= 7
     assert any("amundi_snapshots" in s for s in sql)
+    assert any("blackrock_snapshots" in s for s in sql)
     assert fake_pool.commits == 1
 
 
@@ -471,6 +475,104 @@ def test_get_amundi_snapshot_returns_minus_one_on_database_error(monkeypatch):
 
 
 # =============================================================================
+# BlackRock snapshots
+# =============================================================================
+
+def _blackrock_document(**overrides):
+    document = {
+        "isin": "IE00B4L5Y983",
+        "language": "en",
+        "source_region": "emea",
+        "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
+        "ticker": "SWDA",
+        "product_id": "251882",
+        "composition": [{"ticker": "AAPL", "weight_pct": 4.12}],
+        "scraped_at": "2026-11-07T10:00:00Z",
+    }
+    document.update(overrides)
+    return document
+
+
+def test_store_blackrock_snapshot_upserts_jsonb(fake_pool):
+    document = _blackrock_document()
+
+    assert postgres_store.store_blackrock_snapshot(document) == 0
+    assert fake_pool.commits == 1
+
+    sql, params = fake_pool.statements[0]
+    assert "INSERT INTO blackrock_snapshots" in sql
+    assert "ON CONFLICT (isin, language) DO UPDATE SET" in sql
+    assert "data = EXCLUDED.data" in sql
+    assert "PRIMARY KEY" not in sql.upper().split("INSERT")[1][:20]
+    assert params[0] == "IE00B4L5Y983"
+    assert params[1] == "en"
+    assert isinstance(params[2], postgres_store.Jsonb)
+    assert params[2].obj == document
+    assert isinstance(params[3], datetime)
+    assert params[3].tzinfo is not None
+
+
+def test_store_blackrock_snapshot_rejects_invalid_data(fake_pool):
+    assert postgres_store.store_blackrock_snapshot({"isin": ""}) == -1
+    assert fake_pool.connections == 0
+
+
+def test_store_blackrock_snapshot_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.store_blackrock_snapshot(_blackrock_document()) == -1
+
+
+def test_get_blackrock_snapshot_round_trips_document(fake_pool):
+    document = _blackrock_document()
+    fake_pool.blackrock_rows = [{
+        "data": document,
+        "scraped_at": datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc),
+    }]
+
+    result = postgres_store.get_blackrock_snapshot("ie00b4l5y983", "EN")
+
+    assert result == document
+    assert result["scraped_at"] == "2026-11-07T10:00:00Z"
+    sql, params = fake_pool.statements[0]
+    assert "FROM blackrock_snapshots" in sql
+    assert params == ("IE00B4L5Y983", "en")
+
+
+def test_get_blackrock_snapshot_accepts_json_text(fake_pool):
+    document = _blackrock_document()
+    fake_pool.blackrock_rows = [{
+        "data": json.dumps(document, ensure_ascii=False),
+        "scraped_at": datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc),
+    }]
+
+    result = postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en")
+
+    assert result == document
+
+
+def test_get_blackrock_snapshot_returns_none_when_missing(fake_pool):
+    fake_pool.blackrock_rows = []
+    assert postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en") is None
+
+
+def test_get_blackrock_snapshot_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en") == -1
+
+
+# =============================================================================
 # Pool lifecycle
 # =============================================================================
 
@@ -552,5 +654,31 @@ def test_integration_amundi_snapshot_round_trip(monkeypatch):
             with conn.cursor() as cur:
                 cur.execute(
                     "DELETE FROM amundi_snapshots WHERE isin = %s",
+                    (unique_isin,))
+        postgres_store.close_pool()
+
+
+@pytest.mark.skipif(
+    not _INTEGRATION_DSN,
+    reason="POSTGRES_TEST_DATABASE_URL not set; skipping real PostgreSQL test")
+def test_integration_blackrock_snapshot_round_trip(monkeypatch):
+    unique_isin = "IE" + uuid.uuid4().hex[:10].upper()
+    monkeypatch.setenv("DATABASE_URL", _INTEGRATION_DSN)
+    monkeypatch.setattr(postgres_store, "_pool", None)
+
+    document = _blackrock_document(isin=unique_isin)
+    try:
+        assert postgres_store.init_schema() == 0
+        assert postgres_store.store_blackrock_snapshot(document) == 0
+
+        stored = postgres_store.get_blackrock_snapshot(unique_isin, "en")
+        assert stored == document
+        assert stored["scraped_at"] == document["scraped_at"]
+    finally:
+        pool = postgres_store._get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM blackrock_snapshots WHERE isin = %s",
                     (unique_isin,))
         postgres_store.close_pool()

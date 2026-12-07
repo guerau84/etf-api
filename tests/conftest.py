@@ -108,13 +108,18 @@ def reset_state():
     database even if the developer has a `.env` file in the project root.
     """
     import amundi_client
+    import blackrock_client
     import JustETFScraper_modern as scraper
 
     scraper.clear_cache()
     amundi_client.clear_cache()
+    blackrock_client.clear_cache()
+    blackrock_client.clear_catalog_cache()
     yield
     scraper.clear_cache()
     amundi_client.clear_cache()
+    blackrock_client.clear_cache()
+    blackrock_client.clear_catalog_cache()
 
 
 @pytest.fixture

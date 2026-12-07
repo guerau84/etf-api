@@ -1,0 +1,88 @@
+{
+  "componentsByNameMap": {
+    "holdings": {
+      "containersByNameMap": {
+        "all": {
+          "dataPointsByNameMap": {
+            "ticker": {
+              "value": [
+                "AAPL",
+                "MSFT",
+                "NVDA",
+                "AMZN",
+                "NESN"
+              ]
+            },
+            "issueName": {
+              "value": [
+                "Apple Inc.",
+                "Microsoft Corp.",
+                "NVIDIA Corp.",
+                "Amazon.com Inc.",
+                "Nestle SA"
+              ]
+            },
+            "isin": {
+              "value": [
+                "US0378331005",
+                "US5949181045",
+                "US67066G1040",
+                "US0231351067",
+                "CH0038863350"
+              ]
+            },
+            "assetClass": {
+              "value": [
+                "Equity",
+                "Equity",
+                "Equity",
+                "Equity",
+                "Equity"
+              ]
+            },
+            "marketWeight": {
+              "value": [
+                4.123456,
+                3.98765,
+                3.5,
+                2.1,
+                1.25
+              ]
+            },
+            "sectorName": {
+              "value": [
+                "Information Technology",
+                "Information Technology",
+                "Information Technology",
+                "Consumer Discretionary",
+                "Consumer Staples"
+              ]
+            },
+            "countryOfRisk": {
+              "value": [
+                "United States",
+                "United States",
+                "United States",
+                "United States",
+                "Switzerland"
+              ]
+            },
+            "currencyCode": {
+              "value": [
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+                "CHF"
+              ]
+            },
+            "asOfDate": {
+              "value": 20261204,
+              "formattedValue": "04/Dec/2026"
+            }
+          }
+        }
+      }
+    }
+  }
+}
