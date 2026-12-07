@@ -17,6 +17,7 @@ There are two versions of the software: one in Italian and one in English. Only 
 - Optional persistence of each scrape on an external **PostgreSQL** database (Aiven.io)
 - Public JSON **HTTP API** (FastAPI) with caching, CORS and rate limiting
 - Additional Amundi ETF provider exposed at `GET /amundi/{isin}`
+- BlackRock/iShares ETF provider exposed at `GET /blackrock/{identifier}` (ISIN or ticker, US and EMEA)
 
 ## Issues
 - Unfortunately, it's not possible to determine if an ISIN exists or not. If the ISIN does not exist, the program will encounter a general error.
@@ -101,6 +102,8 @@ postgres_store.store_etf(data)          # upsert one scrape (data = getDataDict 
 postgres_store.get_etf("IE00B4L5Y983", "en")  # read the latest snapshot back
 postgres_store.store_amundi_snapshot(data)    # upsert one normalized Amundi document
 postgres_store.get_amundi_snapshot("LU1681043599", "en")  # read it back
+postgres_store.store_blackrock_snapshot(data)  # upsert one normalized BlackRock document
+postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en")  # read it back
 postgres_store.history("IE00B4L5Y983")         # all stored scrapes (trend analysis)
 postgres_store.close_pool()             # close the pool on shutdown
 ```
@@ -124,6 +127,7 @@ at the store boundary, so the JSON response shape does not change.
 | `etf_sectors` | top 5 sectors, ranked | `(isin, language, rank)` |
 | `scrape_history` | one row per scrape | `id` (uuid4 hex) |
 | `amundi_snapshots` | one normalized Amundi document per ISIN+language | `(isin, language)` |
+| `blackrock_snapshots` | one normalized BlackRock/iShares document per ISIN+language | `(isin, language)` |
 
 
 ## HTTP API (FastAPI)
@@ -148,11 +152,12 @@ uvicorn api:app --app-dir src --reload
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | Service info + link to `/docs` |
-| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, version}` |
+| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, version}` |
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
 | GET | `/amundi/{isin}` | Structured ETF data from Amundi |
+| GET | `/blackrock/{identifier}` | Structured ETF data from BlackRock/iShares (ISIN or ticker) |
 
 `/etf/{isin}` query parameters:
 
@@ -218,15 +223,72 @@ country and country of risk.
 The Amundi endpoint uses the same metadata headers, cache-first strategy,
 per-key locking and shared upstream concurrency budget as `/etf/{isin}`.
 
+### BlackRock / iShares endpoint
+
+`GET /blackrock/{identifier}` retrieves ETF data directly from BlackRock/
+iShares. It is independent from `/etf/{isin}` and `/amundi/{isin}`; a failure
+on one source never affects the others. The `{identifier}` is an ISIN or a
+ticker.
+
+**Identifier and `region` semantics**
+
+- **ISIN starting with `US`** (e.g. `US4642872000` / `IVV`) resolves against
+  the US catalog first, then falls back to EMEA.
+- **Any other ISIN** (e.g. `IE00B4L5Y983` / `SWDA`) resolves against the EMEA
+  catalog first, then falls back to the US catalog.
+- **Ticker** is searched in both catalogs. If the ticker exists in both and
+  `region` is omitted, the endpoint returns `400` asking for an ISIN or a
+  `region`. Pass `?region=us` or `?region=emea` to restrict the lookup.
+- `source_region` in the response (`us` or `emea`) is the catalog the product
+  was resolved from. It is **not** the fund's geographic focus; that is
+  `characteristics.investment_region` (from iShares' `aladdinRegion`).
+
+| Parameter | Meaning |
+|-----------|---------|
+| `region` | `us` or `emea`; restricts ticker/ISIN resolution to that catalog first (see semantics above) |
+| `language` | Accepted for consistency; responses are always English (`language: "en"`) because only the English catalogs are used |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full iShares position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/blackrock/US4642872000" | jq
+curl -s "http://localhost:8000/blackrock/IE00B4L5Y983" | jq
+curl -s "http://localhost:8000/blackrock/SWDA?region=emea" | jq
+curl -s "http://localhost:8000/blackrock/IE00B4L5Y983?composition=true" | jq
+curl -s -i "http://localhost:8000/blackrock/IE00B4L5Y983?fresh=true"
+```
+
+The response contains `isin`, `product_id`, `source_region`, `name`,
+`ticker`, `url`, `language`, `as_of_date`, `characteristics`
+(`ter`, `aum`, `inception_date`, `asset_class`, `sub_asset_class`,
+`investment_region`, `country`, `market_type`, `investment_style`,
+`currency`, `domicile`, `product_type`, `benchmark`; missing values are
+`null`), `num_holdings`, `top_10_weight_pct`, `holdings` (top ten),
+`countries` and `sectors` (top five aggregated from the full list),
+`performance` (`nav_annualized_pct` for 1/3/5/10y plus `ytd_pct`, missing
+metrics omitted), `composition` and `scraped_at`. Weights are the
+percentages exactly as published by iShares (no rescaling), rounded to two
+decimals.
+
+The two multi-megabyte product catalogs are cached in memory per region
+(`BLACKROCK_CATALOG_TTL`, default 6 hours) and are never downloaded per
+request; a failed refresh keeps serving the previously cached catalog. The
+endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`blackrock_snapshots`, per-key locking (`("blackrock", isin, language)`) and
+shared upstream concurrency budget as the other providers.
+
 ### Cache and concurrency
 1. **PostgreSQL snapshot** — if `scraped_at` is within `ETF_API_CACHE_TTL` it is
    served instantly (`X-Data-Source: cache`). JustETF snapshots live in `etfs`;
-   Amundi snapshots live in `amundi_snapshots`.
+   Amundi snapshots live in `amundi_snapshots`; BlackRock snapshots live in
+   `blackrock_snapshots`.
 2. **In-memory cache** — parsed pages/documents are kept per process and per
    source with the same TTL.
 3. **Live fetch** — only when both caches are stale; the result is stored in
-   PostgreSQL best-effort. A database outage never breaks `/etf/{isin}` or
-   `/amundi/{isin}`.
+   PostgreSQL best-effort. A database outage never breaks `/etf/{isin}`,
+   `/amundi/{isin}` or `/blackrock/{identifier}`.
 
 Simultaneous requests for the same `(source, isin, language)` are serialized to
 avoid cache stampedes, and at most `ETF_API_SCRAPE_CONCURRENCY` upstream requests
@@ -235,9 +297,9 @@ run at once. If the queue is saturated the API returns `503` with `Retry-After`.
 ### Status codes
 | Case | HTTP |
 |------|------|
-| Invalid ISIN format / unsupported language | `400` |
-| ISIN not on JustETF or Amundi | `404` |
-| JustETF or Amundi timeout | `504` |
+| Invalid ISIN/ticker format, unsupported language, or ambiguous ticker without `region` | `400` |
+| ISIN/ticker not found on JustETF, Amundi or BlackRock/iShares | `404` |
+| JustETF, Amundi or iShares timeout | `504` |
 | Other upstream failure (403/5xx/network/malformed) | `502` |
 | Database unavailable on `/etf/{isin}/history` | `503` |
 | Upstream queue saturated | `503` + `Retry-After` |
@@ -259,6 +321,9 @@ the real environment:
 | `AMUNDI_API_TIMEOUT` | `30` | Amundi request timeout in seconds |
 | `AMUNDI_PAYLOAD_FILE` | — | JSON payload merged over the curated Amundi payload |
 | `AMUNDI_CA_BUNDLE` | — | Custom CA bundle for Amundi TLS (certifi is the default) |
+| `BLACKROCK_API_TIMEOUT` | `30` | BlackRock/iShares request timeout in seconds |
+| `BLACKROCK_CATALOG_TTL` | `21600` | In-memory US/EMEA catalog cache TTL in seconds (6 hours) |
+| `BLACKROCK_CA_BUNDLE` | — | Custom CA bundle for iShares TLS (certifi is the default) |
 | `DATABASE_URL` | — | Aiven Service URI (or `PGHOST`/`PG*` fallback) |
 | `DB_POOL_MIN` | `1` | Minimum pooled PostgreSQL connections |
 | `DB_POOL_MAX` | `5` | Maximum pooled PostgreSQL connections |
@@ -284,8 +349,8 @@ the real environment:
 pip install -r requirements-dev.txt
 python -m pytest tests
 ```
-The tests are network-free: the scraper, Amundi client and PostgreSQL store are
-mocked.
+The tests are network-free: the scraper, Amundi and BlackRock clients and the
+PostgreSQL store are mocked (with trimmed iShares catalog/holdings fixtures).
 Set `POSTGRES_TEST_DATABASE_URL` to also run the opt-in integration test
 against a real database.
 
