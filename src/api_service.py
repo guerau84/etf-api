@@ -485,6 +485,30 @@ def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     return rows or []
 
 
+def list_catalog(q: Optional[str] = None) -> List[Dict]:
+    """
+    Return the deduplicated catalog of stored ETFs, one item per ISIN.
+
+    `q` optionally filters by a case-insensitive substring of ISIN, ticker or
+    name. Raises DatabaseUnavailableError when the database is not configured
+    or unreachable.
+    """
+    query = (q or "").strip() or None
+
+    if not db_store.is_configured():
+        raise DatabaseUnavailableError("Database is not configured")
+
+    try:
+        rows = db_store.list_catalog(query)
+    except Exception as exc:
+        logger.warning("PostgreSQL list_catalog failed", exc_info=True)
+        raise DatabaseUnavailableError("Database is unavailable") from exc
+
+    if rows == -1 or rows == 0:
+        raise DatabaseUnavailableError("Database is unavailable")
+    return rows or []
+
+
 def health() -> Dict[str, Any]:
     """Health/configuration summary for GET /health."""
     return {

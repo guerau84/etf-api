@@ -824,6 +824,76 @@ def history(isin: str, language: Optional[str] = None) -> Union[List[Dict], None
     return rows
 
 
+_CATALOG_SQL = """
+WITH catalog AS (
+    SELECT isin, ticker, name, 'justetf' AS source, scraped_at
+      FROM etfs
+    UNION ALL
+    SELECT isin, data->>'ticker', data->>'name', 'amundi', scraped_at
+      FROM amundi_snapshots
+    UNION ALL
+    SELECT isin, data->>'ticker', data->>'name', 'blackrock', scraped_at
+      FROM blackrock_snapshots
+),
+aggregated AS (
+    SELECT isin,
+           (array_agg(ticker ORDER BY scraped_at DESC)
+                FILTER (WHERE ticker IS NOT NULL))[1] AS ticker,
+           (array_agg(name ORDER BY scraped_at DESC)
+                FILTER (WHERE name IS NOT NULL))[1] AS name,
+           array_agg(DISTINCT source ORDER BY source) AS sources
+      FROM catalog
+     GROUP BY isin
+)
+SELECT isin, ticker, name, sources
+  FROM aggregated
+"""
+
+
+def list_catalog(q: Optional[str] = None) -> Union[List[Dict], int]:
+    """
+    Return the deduplicated catalog of stored ETFs, one item per ISIN.
+
+    Aggregates the JustETF (`etfs`), Amundi and BlackRock snapshot tables:
+    `sources` collects every table holding the ISIN, and `ticker`/`name` come
+    from the most recently scraped row that provides a non-null value. `q`
+    filters by a case-insensitive substring of ISIN, ticker or name after
+    deduplication, so it never removes sources from a returned item.
+
+    Returns a list of dicts ordered by ISIN, 0 (skipped, with a warning) when
+    the database is not configured, or -1 on failure.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    sql = _CATALOG_SQL
+    args: Tuple[Any, ...] = ()
+    term = (q or "").strip()
+    if term:
+        escaped = (term.replace("\\", "\\\\")
+                   .replace("%", "\\%")
+                   .replace("_", "\\_"))
+        sql += " WHERE isin ILIKE %s OR ticker ILIKE %s OR name ILIKE %s"
+        args = (f"%{escaped}%",) * 3
+    sql += " ORDER BY isin ASC"
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, args)
+                rows = cur.fetchall()
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while reading the ETF catalog: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while reading the ETF catalog: {e}")
+        return -1
+
+    return [dict(row) for row in rows]
+
+
 # =============================================================================
 # Self-test / demo (no network when credentials are missing)
 # =============================================================================

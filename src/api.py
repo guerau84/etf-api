@@ -125,7 +125,7 @@ def root():
         "docs": "/docs",
         "openapi": "/openapi.json",
         "sources": ["justetf", "amundi", "blackrock"],
-        "endpoints": ["/health", "/languages", "/etf/{isin}",
+        "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
                       "/etf/{isin}/history", "/amundi/{isin}",
                       "/blackrock/{identifier}"],
     }
@@ -253,6 +253,17 @@ def get_history(request: Request,
         "language": resolved_language,
         "history": rows,
     }
+
+
+@router.get("/catalog")
+def get_catalog(q: Optional[str] = None):
+    """
+    Return the deduplicated catalog of every ETF stored in PostgreSQL.
+
+    - `q`: optional case-insensitive substring filter on ISIN, ticker or name
+    """
+    items = api_service.list_catalog(q)
+    return {"count": len(items), "etfs": items}
 
 
 # =============================================================================
