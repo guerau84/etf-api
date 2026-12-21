@@ -156,6 +156,7 @@ uvicorn api:app --app-dir src --reload
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
+| GET | `/catalog` | Deduplicated catalog of stored ETFs (`{count, etfs}`, optional `q` filter) |
 | GET | `/amundi/{isin}` | Structured ETF data from Amundi |
 | GET | `/blackrock/{identifier}` | Structured ETF data from BlackRock/iShares (ISIN or ticker) |
 
@@ -279,6 +280,37 @@ endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
 `blackrock_snapshots`, per-key locking (`("blackrock", isin, language)`) and
 shared upstream concurrency budget as the other providers.
 
+### Catalog endpoint
+
+`GET /catalog` lists every ETF already stored in PostgreSQL across the JustETF,
+Amundi and BlackRock snapshot tables. It is served only from the database and
+never calls an upstream source, so it is the discovery endpoint for the cached
+catalog. Items are deduplicated by ISIN (one item per ISIN even when several
+sources or languages store it) and ordered by ISIN:
+
+```json
+{
+  "count": 2,
+  "etfs": [
+    {"isin": "IE00B4L5Y983", "ticker": "IWDA", "name": "iShares Core MSCI World UCITS ETF USD (Acc)", "sources": ["amundi", "justetf"]},
+    {"isin": "LU1681043599", "ticker": "CW8", "name": "Amundi MSCI World Swap UCITS ETF EUR Acc", "sources": ["amundi"]}
+  ]
+}
+```
+
+`ticker` and `name` come from the most recently scraped record that provides
+them (`null` when no record does), and `sources` lists every source holding the
+ISIN. The optional `q` parameter filters by a case-insensitive substring of
+ISIN, ticker or name without removing sources from a matched item:
+
+```bash
+curl -s "http://localhost:8000/catalog" | jq
+curl -s "http://localhost:8000/catalog?q=iwda" | jq
+```
+
+An empty catalog is `200` with `count: 0`; a missing or unreachable database is
+`503`, like `/etf/{isin}/history`.
+
 ### Cache and concurrency
 1. **PostgreSQL snapshot** — if `scraped_at` is within `ETF_API_CACHE_TTL` it is
    served instantly (`X-Data-Source: cache`). JustETF snapshots live in `etfs`;
@@ -301,7 +333,7 @@ run at once. If the queue is saturated the API returns `503` with `Retry-After`.
 | ISIN/ticker not found on JustETF, Amundi or BlackRock/iShares | `404` |
 | JustETF, Amundi or iShares timeout | `504` |
 | Other upstream failure (403/5xx/network/malformed) | `502` |
-| Database unavailable on `/etf/{isin}/history` | `503` |
+| Database unavailable on `/etf/{isin}/history` or `/catalog` | `503` |
 | Upstream queue saturated | `503` + `Retry-After` |
 | Rate limit exceeded | `429` + `Retry-After` |
 | Unexpected error | `500` (no traceback leaked) |
