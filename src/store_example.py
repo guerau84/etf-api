@@ -53,9 +53,8 @@ def main() -> int:
         return 0
     print("\n3. store_etf() - persisting on PostgreSQL")
     print("-" * 60)
-    if postgres_store.init_schema() == -1:
-        return 1
     if postgres_store.store_etf(data) == -1:
+        print("store_etf failed - has db/schema.sql been applied to this database?")
         return 1
     print(f"Stored {data['isin']} ({data['language']})")
 

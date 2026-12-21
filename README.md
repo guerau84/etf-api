@@ -90,6 +90,12 @@ Scraped data can be stored on a managed [PostgreSQL](https://www.postgresql.org)
    ```
 4. If the Aiven **allowed IP addresses** list is enabled, add the egress IP of the server running the API. Otherwise leave public access enabled.
 5. TLS is enforced automatically: `sslmode=require` is added when the URI does not specify one. For strict checks set `PGSSLMODE=verify-full` and `PGSSLROOTCERT=./ca.pem` (the CA certificate downloaded from Aiven).
+6. Create the tables by applying [`db/schema.sql`](db/schema.sql). The API never creates tables or indexes itself, so this must run before the first deploy (re-running it later is safe: every statement uses `IF NOT EXISTS`):
+   ```bash
+   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/schema.sql
+   # PowerShell: psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f db/schema.sql
+   ```
+   Without this step the API still runs, but persistence stays disabled (warnings in the log) and data is served live without caching.
 
 The standard libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`) can be used instead of `DATABASE_URL`.
 
@@ -97,7 +103,6 @@ The standard libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDAT
 ```python
 import postgres_store
 
-postgres_store.init_schema()            # creates the tables (idempotent)
 postgres_store.store_etf(data)          # upsert one scrape (data = getDataDict output)
 postgres_store.get_etf("IE00B4L5Y983", "en")  # read the latest snapshot back
 postgres_store.store_amundi_snapshot(data)    # upsert one normalized Amundi document

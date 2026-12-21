@@ -31,7 +31,8 @@ Error contract (consistent with the scraper): the public functions print a
 readable message and return -1 on failure, 0 on success, and skip gracefully
 with a warning when the database is not configured.
 
-Schema (tables):
+Schema (tables, defined in db/schema.sql at the project root - this module
+assumes the tables already exist and never creates them):
 - etfs            one row per (isin, language), upserted on every scrape
 - etf_holdings    top 10 holdings,   keyed by (isin, language, rank)
 - etf_countries   top 5 countries,   keyed by (isin, language, rank)
@@ -281,118 +282,8 @@ def _to_iso_utc(value: Any) -> Optional[str]:
 
 
 # =============================================================================
-# Schema (from docs/postgres-migration-plan.md)
-# =============================================================================
-
-_SCHEMA_STATEMENTS = [
-    """CREATE TABLE IF NOT EXISTS etfs (
-        isin              TEXT NOT NULL,
-        language          TEXT NOT NULL,
-        name              TEXT,
-        ticker            TEXT,
-        num_holdings      INTEGER,
-        top10_weight_pct  DOUBLE PRECISION,
-        index_name        TEXT,
-        investment_focus  TEXT,
-        fund_size         TEXT,
-        ter               TEXT,
-        replication       TEXT,
-        legal_structure   TEXT,
-        strategy_risk     TEXT,
-        sustainable       TEXT,
-        fund_currency     TEXT,
-        currency_hedged   TEXT,
-        volatility_1y     TEXT,
-        launch_date       TEXT,
-        distribution_policy TEXT,
-        fund_domicile     TEXT,
-        fund_provider     TEXT,
-        scraped_at        TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (isin, language)
-    )""",
-    """CREATE TABLE IF NOT EXISTS etf_holdings (
-        isin          TEXT NOT NULL,
-        language      TEXT NOT NULL,
-        rank          INTEGER NOT NULL,
-        holding_name  TEXT NOT NULL,
-        weight_pct    DOUBLE PRECISION,
-        scraped_at    TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (isin, language, rank)
-    )""",
-    """CREATE TABLE IF NOT EXISTS etf_countries (
-        isin          TEXT NOT NULL,
-        language      TEXT NOT NULL,
-        rank          INTEGER NOT NULL,
-        country_name  TEXT NOT NULL,
-        weight_pct    DOUBLE PRECISION,
-        scraped_at    TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (isin, language, rank)
-    )""",
-    """CREATE TABLE IF NOT EXISTS etf_sectors (
-        isin          TEXT NOT NULL,
-        language      TEXT NOT NULL,
-        rank          INTEGER NOT NULL,
-        sector_name   TEXT NOT NULL,
-        weight_pct    DOUBLE PRECISION,
-        scraped_at    TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (isin, language, rank)
-    )""",
-    """CREATE TABLE IF NOT EXISTS scrape_history (
-        id               TEXT PRIMARY KEY,
-        isin             TEXT NOT NULL,
-        language         TEXT NOT NULL,
-        scraped_at       TIMESTAMPTZ NOT NULL,
-        num_holdings     INTEGER,
-        top10_weight_pct DOUBLE PRECISION
-    )""",
-    """CREATE TABLE IF NOT EXISTS amundi_snapshots (
-        isin        TEXT NOT NULL,
-        language    TEXT NOT NULL,
-        data        JSONB NOT NULL,
-        scraped_at  TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (isin, language)
-    )""",
-    """CREATE TABLE IF NOT EXISTS blackrock_snapshots (
-        isin        TEXT NOT NULL,
-        language    TEXT NOT NULL,
-        data        JSONB NOT NULL,
-        scraped_at  TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (isin, language)
-    )""",
-    """CREATE INDEX IF NOT EXISTS idx_etfs_scraped_at
-        ON etfs (scraped_at)""",
-    """CREATE INDEX IF NOT EXISTS idx_history_isin_lang_scraped
-        ON scrape_history (isin, language, scraped_at DESC)""",
-    """CREATE INDEX IF NOT EXISTS idx_amundi_snapshots_scraped_at
-        ON amundi_snapshots (scraped_at)""",
-    """CREATE INDEX IF NOT EXISTS idx_blackrock_snapshots_scraped_at
-        ON blackrock_snapshots (scraped_at)""",
-]
-
-
-# =============================================================================
 # Public API
 # =============================================================================
-
-def init_schema() -> int:
-    """Create the tables if they do not exist yet. 0 = ok, -1 = failure."""
-    if not is_configured():
-        _warn_missing_credentials()
-        return 0
-    try:
-        pool = _get_pool()
-        with pool.connection() as conn:
-            with conn.cursor() as cur:
-                for sql in _SCHEMA_STATEMENTS:
-                    cur.execute(sql)
-        return 0
-    except psycopg.Error as e:
-        print(f"ERROR: PostgreSQL error while initializing the schema: {e}")
-        return -1
-    except Exception as e:
-        print(f"ERROR: Unexpected error while initializing the PostgreSQL schema: {e}")
-        return -1
-
 
 _ETFS_COLUMNS = [
     ("isin", "isin"),
@@ -904,6 +795,6 @@ if __name__ == "__main__":
         print("Set DATABASE_URL (or PGHOST) environment variables to use this module.")
         print("Example: see store_example.py for the end-to-end workflow.")
     else:
-        if init_schema() == 0:
-            print("Schema initialized OK (all tables exist)")
+        print("Apply db/schema.sql (psql -f db/schema.sql) before first use;")
+        print("this module never creates tables itself.")
         close_pool()

@@ -316,7 +316,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    api_service.init_schema()
+    # The database schema is managed outside the API (db/schema.sql);
+    # this module assumes the tables already exist and creates nothing.
     try:
         yield
     finally:

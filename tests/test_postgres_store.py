@@ -8,6 +8,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -208,26 +209,30 @@ def test_conninfo_from_libpq_variables(monkeypatch):
 
 
 # =============================================================================
-# init_schema
+# db/schema.sql (the API/store create no tables; the schema lives outside src/)
 # =============================================================================
 
-def test_init_schema_creates_tables_and_indexes(fake_pool):
-    assert postgres_store.init_schema() == 0
-
-    sql = [statement for statement, _ in fake_pool.statements]
-    assert sum("CREATE TABLE IF NOT EXISTS" in s for s in sql) == 7
-    assert sum("CREATE INDEX IF NOT EXISTS" in s for s in sql) == 4
-    assert sum("TIMESTAMPTZ" in s for s in sql) >= 7
-    assert any("amundi_snapshots" in s for s in sql)
-    assert any("blackrock_snapshots" in s for s in sql)
-    assert fake_pool.commits == 1
+_SCHEMA_SQL_PATH = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 
 
-def test_init_schema_skips_when_not_configured(monkeypatch, capsys):
-    monkeypatch.setattr(postgres_store, "is_configured", lambda: False)
+def test_schema_sql_defines_all_tables_and_indexes():
+    sql = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
 
-    assert postgres_store.init_schema() == 0
-    assert "persistence skipped" in capsys.readouterr().out
+    assert sql.count("CREATE TABLE IF NOT EXISTS") == 7
+    assert sql.count("CREATE INDEX IF NOT EXISTS") == 4
+    assert sql.count("TIMESTAMPTZ") >= 7
+    for table in ("etfs", "etf_holdings", "etf_countries", "etf_sectors",
+                  "scrape_history", "amundi_snapshots", "blackrock_snapshots"):
+        assert f"CREATE TABLE IF NOT EXISTS {table}" in sql
+
+
+def test_postgres_store_creates_no_tables():
+    assert not hasattr(postgres_store, "init_schema")
+    assert not hasattr(postgres_store, "_SCHEMA_STATEMENTS")
+
+    source = Path(postgres_store.__file__).read_text(encoding="utf-8")
+    assert "CREATE TABLE" not in source
+    assert "CREATE INDEX" not in source
 
 
 # =============================================================================
@@ -719,6 +724,21 @@ def test_close_pool_is_idempotent(monkeypatch):
 _INTEGRATION_DSN = os.environ.get("POSTGRES_TEST_DATABASE_URL")
 
 
+def _apply_schema_sql():
+    """Apply db/schema.sql to the integration DB (test setup only).
+
+    The store/API never create tables; tests apply the same external
+    schema file an operator would apply with psql.
+    """
+    sql = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
+    pool = postgres_store._get_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            for statement in sql.split(";"):
+                if statement.strip():
+                    cur.execute(statement)
+
+
 @pytest.mark.skipif(
     not _INTEGRATION_DSN,
     reason="POSTGRES_TEST_DATABASE_URL not set; skipping real PostgreSQL test")
@@ -729,7 +749,7 @@ def test_integration_store_and_read(monkeypatch, sample_data):
 
     data = dict(sample_data, isin=unique_isin)
     try:
-        assert postgres_store.init_schema() == 0
+        _apply_schema_sql()
         assert postgres_store.store_etf(data) == 0
 
         stored = postgres_store.get_etf(unique_isin, "en")
@@ -762,7 +782,7 @@ def test_integration_amundi_snapshot_round_trip(monkeypatch):
 
     document = _amundi_document(isin=unique_isin)
     try:
-        assert postgres_store.init_schema() == 0
+        _apply_schema_sql()
         assert postgres_store.store_amundi_snapshot(document) == 0
 
         stored = postgres_store.get_amundi_snapshot(unique_isin, "en")
@@ -788,7 +808,7 @@ def test_integration_blackrock_snapshot_round_trip(monkeypatch):
 
     document = _blackrock_document(isin=unique_isin)
     try:
-        assert postgres_store.init_schema() == 0
+        _apply_schema_sql()
         assert postgres_store.store_blackrock_snapshot(document) == 0
 
         stored = postgres_store.get_blackrock_snapshot(unique_isin, "en")
@@ -818,7 +838,7 @@ def test_integration_list_catalog_merges_sources(monkeypatch, sample_data):
         isin=unique_isin, ticker="NEW", name="Newest Amundi name",
         scraped_at="2026-06-01T00:00:00Z")
     try:
-        assert postgres_store.init_schema() == 0
+        _apply_schema_sql()
         assert postgres_store.store_etf(justetf_data) == 0
         assert postgres_store.store_amundi_snapshot(amundi_document) == 0
 

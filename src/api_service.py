@@ -139,20 +139,6 @@ def database_configured() -> bool:
     return db_store.is_configured()
 
 
-def init_schema() -> int:
-    """Create the PostgreSQL tables on startup. Never raises."""
-    if not db_store.is_configured():
-        return 0
-    try:
-        result = db_store.init_schema()
-        if result == -1:
-            logger.warning("PostgreSQL schema initialization failed")
-        return result
-    except Exception:
-        logger.warning("PostgreSQL schema initialization raised", exc_info=True)
-        return -1
-
-
 def _db_get(isin: str, language: str) -> Optional[Dict]:
     """Read a snapshot; return None on miss/failure (best-effort)."""
     if not db_store.is_configured():
