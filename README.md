@@ -381,6 +381,43 @@ the real environment:
 - Set `ETF_API_TRUST_PROXY=true` only when the service sits behind a trusted
   reverse proxy, so the limiter sees the real client IP.
 
+#### FPS.ms Container (c.pico free plan)
+The root `app.py` is the FPS.ms entrypoint: it puts `src/` on `sys.path`,
+re-exports the FastAPI `app`, and - only when run as `__main__` - starts
+Uvicorn single-worker on `0.0.0.0:$SERVER_PORT` (falling back to `8000`).
+Run it exactly as the platform does:
+
+```bash
+python app.py
+curl -s http://localhost:8000/health
+curl -s http://localhost:8000/
+```
+
+1. Create a **Python Container** with runtime **Python 3.12** on the
+   **c.pico** plan (free: 128MB RAM / 25% CPU / 250MB SSD).
+2. In the Environment tab (at most **8 custom variables** on the free plan) set:
+   - `DATABASE_URL` - the Aiven PostgreSQL Service URI
+   - `ETF_API_TRUST_PROXY=true` - FPS.ms terminates HTTPS and forwards plain
+     HTTP, so the rate limiter must key on `X-Forwarded-For`
+
+   Never set `SERVER_PORT`: FPS.ms injects it.
+3. Upload only the runtime files: `app.py`, `requirements.txt` and `src/`.
+   Do **not** upload `.env`, `.venv/`, `.git/`, `__pycache__/`, `.pytest_cache/`,
+   `tests/`, `docs/`, `resources/`, or the root helper scripts `amundi.py` /
+   `blackrock.py` (not part of the API; they need `requests`/`pandas`). Keep the
+   Startup defaults `app.py` / `requirements.txt`.
+4. After the first start, check the log for the pinned `Successfully installed`
+   versions and `Uvicorn running on http://0.0.0.0:$SERVER_PORT`, then check the
+   Public URL: `/`, `/health` (database configured), `/docs`, one endpoint per
+   provider, and a repeated request returning `X-Data-Source: cache`.
+5. Caveats: the free plan publishes a random `*.hostedbyfps.com` URL and
+   requires a daily renewal - the URL can change and the service stops when
+   the renewal lapses. If the first `/blackrock/{identifier}` request after a
+   restart (it downloads and parses the catalog) is OOM-killed on c.pico, tune
+   with configuration variables first (e.g. `ETF_API_SCRAPE_CONCURRENCY`,
+   `DB_POOL_MAX`) within the 8-variable budget; if it still OOMs, the plan
+   limit is the blocker and a plan upgrade is the fix.
+
 ### Tests
 ```bash
 pip install -r requirements-dev.txt
