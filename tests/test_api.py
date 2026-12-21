@@ -361,6 +361,118 @@ def test_history_invalid_isin_returns_400(client):
 
 
 # =============================================================================
+# /catalog
+# =============================================================================
+
+def _catalog_rows():
+    return [
+        {"isin": "IE00B4L5Y983", "ticker": "IWDA",
+         "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
+         "sources": ["amundi", "justetf"]},
+        {"isin": "LU1681043599", "ticker": "CW8",
+         "name": "Amundi MSCI World Swap UCITS ETF EUR Acc",
+         "sources": ["amundi"]},
+    ]
+
+
+def _fake_catalog(monkeypatch, rows, calls=None):
+    def fake_list_catalog(q=None):
+        if calls is not None:
+            calls.append(q)
+        return rows
+
+    monkeypatch.setattr(api_service.db_store, "is_configured", lambda: True)
+    monkeypatch.setattr(api_service.db_store, "list_catalog", fake_list_catalog)
+
+
+def test_catalog_not_configured_returns_503(client):
+    response = client.get("/catalog")
+    assert response.status_code == 503
+
+
+def test_catalog_success_shape_and_ordering(client, monkeypatch):
+    calls = []
+    _fake_catalog(monkeypatch, _catalog_rows(), calls)
+
+    response = client.get("/catalog")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 2
+    assert [item["isin"] for item in body["etfs"]] == [
+        "IE00B4L5Y983", "LU1681043599"]
+    assert body["etfs"][0] == _catalog_rows()[0]
+    assert calls == [None]
+
+
+def test_catalog_empty_is_200(client, monkeypatch):
+    _fake_catalog(monkeypatch, [])
+
+    response = client.get("/catalog")
+
+    assert response.status_code == 200
+    assert response.json() == {"count": 0, "etfs": []}
+
+
+def test_catalog_unavailable_returns_503(client, monkeypatch):
+    monkeypatch.setattr(api_service.db_store, "is_configured", lambda: True)
+    monkeypatch.setattr(api_service.db_store, "list_catalog",
+                        lambda q=None: -1)
+
+    response = client.get("/catalog")
+
+    assert response.status_code == 503
+
+
+def test_catalog_store_exception_returns_503(client, monkeypatch):
+    monkeypatch.setattr(api_service.db_store, "is_configured", lambda: True)
+
+    def boom(q=None):
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(api_service.db_store, "list_catalog", boom)
+
+    assert client.get("/catalog").status_code == 503
+
+
+def test_catalog_q_filters(client, monkeypatch):
+    calls = []
+    _fake_catalog(monkeypatch, [_catalog_rows()[0]], calls)
+
+    response = client.get("/catalog?q=iwda")
+
+    assert response.status_code == 200
+    assert calls == ["iwda"]
+    body = response.json()
+    assert body["count"] == 1
+    assert body["etfs"][0]["sources"] == ["amundi", "justetf"]
+
+
+def test_catalog_never_calls_upstream_sources(client, monkeypatch):
+    _fake_catalog(monkeypatch, _catalog_rows())
+
+    def boom(*args, **kwargs):
+        raise AssertionError("catalog must not call upstream sources")
+
+    monkeypatch.setattr(api_service.scraper, "get_data_with_meta", boom)
+    monkeypatch.setattr(api_service.amundi_client, "get_product_with_meta", boom)
+    monkeypatch.setattr(api_service.blackrock_client, "get_product_with_meta",
+                        boom)
+
+    response = client.get("/catalog")
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 2
+
+
+def test_catalog_listed_in_root_index(client):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "/catalog" in response.json()["endpoints"]
+
+
+# =============================================================================
 # Rate limiting
 # =============================================================================
 

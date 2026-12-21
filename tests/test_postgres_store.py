@@ -27,7 +27,9 @@ class FakeCursor:
     def execute(self, sql, params=None):
         self.pool.statements.append((sql, params))
         normalized = " ".join(sql.split())
-        if normalized.startswith("SELECT * FROM etfs"):
+        if normalized.startswith("WITH catalog"):
+            self._rows = list(self.pool.catalog_rows)
+        elif normalized.startswith("SELECT * FROM etfs"):
             self._rows = list(self.pool.etf_rows)
         elif "FROM etf_holdings" in normalized:
             self._rows = list(self.pool.holding_rows)
@@ -91,6 +93,7 @@ class FakePool:
         self.history_rows = []
         self.amundi_rows = []
         self.blackrock_rows = []
+        self.catalog_rows = []
 
     def connection(self):
         self.connections += 1
@@ -377,6 +380,123 @@ def test_history_without_language(fake_pool):
     sql, params = fake_pool.statements[0]
     assert "WHERE isin = %s ORDER BY scraped_at DESC" in sql
     assert params == ("IE00B4L5Y983",)
+
+
+# =============================================================================
+# list_catalog
+# =============================================================================
+
+def _catalog_row(**overrides):
+    row = {
+        "isin": "IE00B4L5Y983",
+        "ticker": "IWDA",
+        "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
+        "sources": ["amundi", "justetf"],
+    }
+    row.update(overrides)
+    return row
+
+
+def test_list_catalog_aggregates_three_sources(fake_pool):
+    fake_pool.catalog_rows = [
+        _catalog_row(sources=["amundi", "blackrock", "justetf"]),
+        _catalog_row(isin="LU1681043599", ticker="CW8",
+                     name="Amundi MSCI World", sources=["amundi"]),
+    ]
+
+    result = postgres_store.list_catalog()
+
+    assert [row["isin"] for row in result] == ["IE00B4L5Y983", "LU1681043599"]
+    assert result[0]["sources"] == ["amundi", "blackrock", "justetf"]
+    assert result[1]["sources"] == ["amundi"]
+
+    sql, params = fake_pool.statements[0]
+    normalized = " ".join(sql.split())
+    # One UNION ALL branch per source table.
+    assert normalized.count("UNION ALL") == 2
+    assert "FROM etfs" in normalized
+    assert "FROM amundi_snapshots" in normalized
+    assert "FROM blackrock_snapshots" in normalized
+    # JSONB ticker/name extraction for the snapshot tables.
+    assert "data->>'ticker'" in normalized
+    assert "data->>'name'" in normalized
+    # Aggregated per ISIN, ordered ascending, unfiltered without q.
+    assert "GROUP BY isin" in normalized
+    assert normalized.endswith("ORDER BY isin ASC")
+    assert "ILIKE" not in normalized
+    assert params == ()
+
+
+def test_list_catalog_most_recent_non_null_wins(fake_pool):
+    fake_pool.catalog_rows = [_catalog_row(ticker="NEW", name="Newest name")]
+
+    result = postgres_store.list_catalog()
+
+    assert result == [{
+        "isin": "IE00B4L5Y983",
+        "ticker": "NEW",
+        "name": "Newest name",
+        "sources": ["amundi", "justetf"],
+    }]
+    sql = " ".join(fake_pool.statements[0][0].split())
+    assert "array_agg(ticker ORDER BY scraped_at DESC)" in sql
+    assert "array_agg(name ORDER BY scraped_at DESC)" in sql
+    assert sql.count("FILTER (WHERE") == 2
+
+
+def test_list_catalog_keeps_null_ticker_and_name(fake_pool):
+    fake_pool.catalog_rows = [_catalog_row(ticker=None, name=None)]
+
+    result = postgres_store.list_catalog()
+
+    assert result[0]["ticker"] is None
+    assert result[0]["name"] is None
+
+
+def test_list_catalog_filters_with_q_and_keeps_sources(fake_pool):
+    fake_pool.catalog_rows = [_catalog_row(sources=["amundi", "justetf"])]
+
+    result = postgres_store.list_catalog("iwda")
+
+    # Filtering the aggregated items never strips a source.
+    assert result[0]["sources"] == ["amundi", "justetf"]
+    sql, params = fake_pool.statements[0]
+    assert ("WHERE isin ILIKE %s OR ticker ILIKE %s OR name ILIKE %s"
+            in " ".join(sql.split()))
+    assert params == ("%iwda%", "%iwda%", "%iwda%")
+
+
+def test_list_catalog_escapes_like_wildcards(fake_pool):
+    fake_pool.catalog_rows = []
+
+    postgres_store.list_catalog("50%_off")
+
+    _, params = fake_pool.statements[0]
+    assert params[0] == "%50\\%\\_off%"
+
+
+def test_list_catalog_returns_empty_list(fake_pool):
+    fake_pool.catalog_rows = []
+
+    assert postgres_store.list_catalog() == []
+
+
+def test_list_catalog_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.list_catalog() == -1
+
+
+def test_list_catalog_skips_when_not_configured(monkeypatch, capsys):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: False)
+
+    assert postgres_store.list_catalog() == 0
+    assert "persistence skipped" in capsys.readouterr().out
 
 
 # =============================================================================
@@ -681,4 +801,44 @@ def test_integration_blackrock_snapshot_round_trip(monkeypatch):
                 cur.execute(
                     "DELETE FROM blackrock_snapshots WHERE isin = %s",
                     (unique_isin,))
+        postgres_store.close_pool()
+
+
+@pytest.mark.skipif(
+    not _INTEGRATION_DSN,
+    reason="POSTGRES_TEST_DATABASE_URL not set; skipping real PostgreSQL test")
+def test_integration_list_catalog_merges_sources(monkeypatch, sample_data):
+    unique_isin = "IE" + uuid.uuid4().hex[:10].upper()
+    monkeypatch.setenv("DATABASE_URL", _INTEGRATION_DSN)
+    monkeypatch.setattr(postgres_store, "_pool", None)
+
+    justetf_data = dict(sample_data, isin=unique_isin,
+                        scraped_at="2026-01-01T00:00:00Z")
+    amundi_document = _amundi_document(
+        isin=unique_isin, ticker="NEW", name="Newest Amundi name",
+        scraped_at="2026-06-01T00:00:00Z")
+    try:
+        assert postgres_store.init_schema() == 0
+        assert postgres_store.store_etf(justetf_data) == 0
+        assert postgres_store.store_amundi_snapshot(amundi_document) == 0
+
+        items = postgres_store.list_catalog()
+        assert isinstance(items, list)
+        item = next(i for i in items if i["isin"] == unique_isin)
+        assert item["sources"] == ["amundi", "justetf"]
+        # The Amundi record is newer, so it wins for both fields.
+        assert item["ticker"] == "NEW"
+        assert item["name"] == "Newest Amundi name"
+    finally:
+        pool = postgres_store._get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM amundi_snapshots WHERE isin = %s",
+                    (unique_isin,))
+                for table in ("etf_holdings", "etf_countries",
+                              "etf_sectors", "scrape_history", "etfs"):
+                    cur.execute(
+                        f"DELETE FROM {table} WHERE isin = %s",
+                        (unique_isin,))
         postgres_store.close_pool()
