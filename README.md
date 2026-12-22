@@ -417,6 +417,12 @@ curl -s http://localhost:8000/
    with configuration variables first (e.g. `ETF_API_SCRAPE_CONCURRENCY`,
    `DB_POOL_MAX`) within the 8-variable budget; if it still OOMs, the plan
    limit is the blocker and a plan upgrade is the fix.
+   Validated live on 2026-12-22 at the Public URL: `/`, `/health`
+   (`database_configured: true`), `/catalog`, `/docs`, one endpoint per
+   provider, and a repeat request returning `X-Data-Source: cache` all
+   responded `200`; after a Container restart and a cold
+   `/blackrock/{identifier}` request the process stayed alive on c.pico
+   (peak memory not recorded).
 
 ### Tests
 ```bash
