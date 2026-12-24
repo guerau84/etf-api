@@ -109,6 +109,19 @@ def _error(status_code: int, detail: str,
     )
 
 
+def _data_response(result: dict) -> JSONResponse:
+    """JSON response with the cache metadata headers shared by data routes."""
+    response = JSONResponse(result["data"])
+    response.headers["X-Data-Source"] = result["source"]
+    if result["source"] == "cache" and result.get("cached_at"):
+        response.headers["X-Cached-At"] = result["cached_at"]
+    response.headers["Cache-Control"] = (
+        f"public, max-age={result['remaining_ttl']}")
+    response.headers["Access-Control-Expose-Headers"] = (
+        "X-Data-Source, X-Cached-At")
+    return response
+
+
 # =============================================================================
 # Routes
 # =============================================================================
@@ -126,7 +139,8 @@ def root():
         "openapi": "/openapi.json",
         "sources": ["justetf", "amundi", "blackrock"],
         "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
-                      "/etf/{isin}/history", "/amundi/{isin}",
+                      "/etf/{isin}/history",
+                      "/etfs/popular", "/amundi/{isin}",
                       "/blackrock/{identifier}"],
     }
 
@@ -161,15 +175,27 @@ def get_etf(request: Request,
     result = api_service.get_etf(
         isin, resolved_language, fresh=fresh, max_age=max_age)
 
-    response = JSONResponse(result["data"])
-    response.headers["X-Data-Source"] = result["source"]
-    if result["source"] == "cache" and result.get("cached_at"):
-        response.headers["X-Cached-At"] = result["cached_at"]
-    response.headers["Cache-Control"] = (
-        f"public, max-age={result['remaining_ttl']}")
-    response.headers["Access-Control-Expose-Headers"] = (
-        "X-Data-Source, X-Cached-At")
-    return response
+    return _data_response(result)
+
+
+@router.get("/etfs/popular")
+def get_popular_etfs(request: Request,
+                     language: Optional[str] = None,
+                     fresh: bool = False,
+                     max_age: Optional[int] = Query(None, ge=0, le=86400)):
+    """
+    Return the popular ETFs published on the JustETF home page.
+
+    - `language`: en/it; falls back to Accept-Language, then "en"
+    - `fresh=true`: bypass the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    """
+    resolved_language = _resolve_language(
+        language, request.headers.get("accept-language"))
+    result = api_service.get_popular_etfs(
+        resolved_language, fresh=fresh, max_age=max_age)
+
+    return _data_response(result)
 
 
 @router.get("/amundi/{isin}")
