@@ -265,6 +265,33 @@ def normalise_popular(raw_rows: List[Dict],
     }
 
 
+def normalise_etf_count(raw: Any,
+                        language: Optional[str] = None,
+                        scraped_at: Optional[str] = None) -> Dict:
+    """
+    Normalize the screener's published filtered-results string into the payload
+    served by GET /etfs/count:
+
+    {
+      "language": "en" | "it",
+      "source_url": canonical screener URL for that language,
+      "scraped_at": ISO-8601 UTC timestamp,
+      "count": int
+    }
+
+    Thousand separators are removed by `_count_to_int` ("4,338" / "4.338" /
+    "4338" -> 4338).
+    """
+    language = (language or "en").lower()
+    return {
+        "language": language,
+        "source_url": (
+            f"https://www.justetf.com/{language}/search.html"
+            "?ls=any&search=ETFS&spc=all"),
+        "scraped_at": scraped_at or _utcnow_iso(),
+        "count": _count_to_int(raw),
+    }
+
 
 # =============================================================================
 # Offline self-test using the local fixture HTML files (no network)
