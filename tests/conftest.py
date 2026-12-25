@@ -239,6 +239,40 @@ POPULAR_HTML_IT = """<html><body>
 </body></html>"""
 
 
+# Trimmed copies of the "Filtered results" block of the JustETF screener page
+# (https://www.justetf.com/{en,it}/search.html?ls=any&search=ETFS&spc=all,
+# checked 2026-12-26). Decoy facet numbers are included so the parser must
+# anchor on data-testid rather than on any digit in the document.
+ETF_COUNT_HTML_EN = """<html><body>
+<div data-testid="comp_legacy-search_active-filters-summary_container">
+  <div class="h4 pull-left" data-testid="comp_legacy-search_active-filters-summary_label">
+    <span data-testid="comp_legacy-search_active-filters_title">Filtered results:</span>
+    <span data-testid="comp_legacy-search_active-filters_count">4338</span>
+  </div>
+</div>
+<div data-testid="comp_legacy-search_active-filters-content_container">
+  <ul data-testid="comp_legacy-search_active-filters-list_container">
+    <li>All Asset Classes (5133)</li>
+  </ul>
+</div>
+</body></html>"""
+
+
+ETF_COUNT_HTML_IT = """<html><body>
+<div data-testid="comp_legacy-search_active-filters-summary_container">
+  <div class="h4 pull-left" data-testid="comp_legacy-search_active-filters-summary_label">
+    <span data-testid="comp_legacy-search_active-filters_title">Risultati filtrati:</span>
+    <span data-testid="comp_legacy-search_active-filters_count">3342</span>
+  </div>
+</div>
+<div data-testid="comp_legacy-search_active-filters-content_container">
+  <ul data-testid="comp_legacy-search_active-filters-list_container">
+    <li>Tutte le classi di attivo (5133)</li>
+  </ul>
+</div>
+</body></html>"""
+
+
 SAMPLE_DATA = {
     "isin": "IE00B4L5Y983",
     "language": "en",
@@ -295,6 +329,16 @@ def popular_html_en():
 @pytest.fixture
 def popular_html_it():
     return POPULAR_HTML_IT
+
+
+@pytest.fixture
+def etf_count_html_en():
+    return ETF_COUNT_HTML_EN
+
+
+@pytest.fixture
+def etf_count_html_it():
+    return ETF_COUNT_HTML_IT
 
 
 @pytest.fixture(autouse=True)
