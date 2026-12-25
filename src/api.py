@@ -140,7 +140,7 @@ def root():
         "sources": ["justetf", "amundi", "blackrock"],
         "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
                       "/etf/{isin}/history",
-                      "/etfs/popular", "/amundi/{isin}",
+                      "/etfs/count", "/etfs/popular", "/amundi/{isin}",
                       "/blackrock/{identifier}"],
     }
 
@@ -193,6 +193,26 @@ def get_popular_etfs(request: Request,
     resolved_language = _resolve_language(
         language, request.headers.get("accept-language"))
     result = api_service.get_popular_etfs(
+        resolved_language, fresh=fresh, max_age=max_age)
+
+    return _data_response(result)
+
+
+@router.get("/etfs/count")
+def get_etf_count(request: Request,
+                  language: Optional[str] = None,
+                  fresh: bool = False,
+                  max_age: Optional[int] = Query(None, ge=0, le=86400)):
+    """
+    Return the number of ETFs published by the JustETF screener.
+
+    - `language`: en/it; falls back to Accept-Language, then "en"
+    - `fresh=true`: bypass the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    """
+    resolved_language = _resolve_language(
+        language, request.headers.get("accept-language"))
+    result = api_service.get_etf_count(
         resolved_language, fresh=fresh, max_age=max_age)
 
     return _data_response(result)
