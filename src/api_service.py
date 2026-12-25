@@ -353,6 +353,48 @@ def get_popular_etfs(language: str, fresh: bool = False,
         _iso_from_epoch(fetched_at), remaining)
 
 
+def get_etf_count(language: str, fresh: bool = False,
+                  max_age: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Return the total number of ETFs published by the JustETF screener.
+
+    No PostgreSQL layer in v1: the published count is cached per language in
+    the scraper process (TTL governed by ETF_API_CACHE_TTL, `max_age` override,
+    `fresh` bypass) and serialized with the same per-key lock and scrape
+    semaphore as `get_popular_etfs`.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    language = (language or "").lower()
+    scraper.validate_language(language)
+
+    ttl = effective_ttl(max_age)
+
+    lock = _get_key_lock("ETF_COUNT", language)
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            data, fetched_at, from_cache = scraper.get_etf_count_data_with_meta(
+                language, max_age=0 if fresh else ttl)
+        finally:
+            _scrape_semaphore.release()
+
+    age = max(0.0, time.time() - float(fetched_at))
+    if fresh:
+        remaining = 0
+    elif from_cache:
+        remaining = max(0, int(ttl - age))
+    else:
+        # A live scrape was just cached, so the full TTL is available.
+        remaining = ttl
+    return _result(
+        data, "cache" if from_cache else "scrape",
+        _iso_from_epoch(fetched_at), remaining)
+
+
 def get_amundi(isin: str, language: str = "en", fresh: bool = False,
                max_age: Optional[int] = None,
                include_composition: bool = False) -> Dict[str, Any]:

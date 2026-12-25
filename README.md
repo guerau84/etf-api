@@ -161,6 +161,7 @@ uvicorn api:app --app-dir src --reload
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
+| GET | `/etfs/count` | Number of ETFs published by the JustETF screener (`en`/`it`) |
 | GET | `/etfs/popular` | Popular ETFs from the JustETF home page (`en`/`it`) |
 | GET | `/catalog` | Deduplicated catalog of stored ETFs (`{count, etfs}`, optional `q` filter) |
 | GET | `/amundi/{isin}` | Structured ETF data from Amundi |
@@ -263,6 +264,32 @@ and `fund_size_m_eur` is the published amount in millions of euros. Numeric
 cells are interpreted according to `language` (`en`: `131,982` / `0.20%`;
 `it`: `131.982` / `0,20%`) and become `null` when the published cell is empty
 or a placeholder such as `-`.
+
+### Screener ETF count: `GET /etfs/count`
+Returns the total number of ETFs published by the JustETF screener
+("Filtered results") for the requested language edition. It scrapes the
+canonical screener URL `https://www.justetf.com/{language}/search.html?ls=any&search=ETFS&spc=all`
+and accepts the same `language`, `fresh` and `max_age` parameters and emits
+the same metadata headers as `/etfs/popular`. The count is cached in memory
+per language (no PostgreSQL persistence in v1). Only `en` and `it` are
+supported: `es` (or any other language) returns `400`.
+
+The count is **per language edition** — the English and Italian screeners can
+publish different totals — and is **distinct from `/catalog`**, which reports
+only the ETFs already stored in PostgreSQL.
+
+```bash
+curl -s "http://localhost:8000/etfs/count?language=en" | jq
+```
+
+```json
+{
+  "language": "en",
+  "source_url": "https://www.justetf.com/en/search.html?ls=any&search=ETFS&spc=all",
+  "scraped_at": "2026-12-26T10:00:00Z",
+  "count": 4338
+}
+```
 
 ### Amundi endpoint
 

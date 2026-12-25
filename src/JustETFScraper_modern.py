@@ -16,7 +16,8 @@ from urllib.error import HTTPError, URLError
 from html.parser import HTMLParser
 from typing import Dict, List, Optional, Any, Tuple, Union
 
-from data_models import normalise, normalise_popular
+from data_models import (normalise, normalise_popular, normalise_etf_count,
+                         _count_to_int)
 
 
 # Constants
@@ -486,6 +487,58 @@ def _parse_popular_html(html: str, language: str) -> List[Dict[str, str]]:
     return parser.rows
 
 
+# =============================================================================
+# Published ETF count on the JustETF screener page
+# =============================================================================
+
+# Canonical screener URL (no Wicket AJAX fragment). All three parameters are
+# load-bearing: `spc=all` selects the full ETF universe and `ls=any` is needed
+# for the filtered-results count element to be present.
+SCREENER_URL_TEMPLATE = (
+    "https://www.justetf.com/{language}/search.html?ls=any&search=ETFS&spc=all"
+)
+ETF_COUNT_TESTID = "comp_legacy-search_active-filters_count"
+
+
+class ETFCountParser(HTMLParser):
+    """Capture only the text of the screener's filtered-results count element."""
+
+    def __init__(self):
+        super().__init__()
+        self.count: Optional[str] = None
+        self._depth = 0
+        self._buffer: List[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if self._depth:
+            self._depth += 1
+        elif dict(attrs).get("data-testid") == ETF_COUNT_TESTID:
+            self._depth = 1
+            self._buffer = []
+
+    def handle_startendtag(self, tag, attrs):
+        # Void/self-closing tags carry no text and must not close the capture.
+        return
+
+    def handle_data(self, data):
+        if self._depth:
+            self._buffer.append(data)
+
+    def handle_endtag(self, tag):
+        if self._depth:
+            self._depth -= 1
+            if self._depth == 0:
+                self.count = _normalise_text("".join(self._buffer)) or None
+                self._buffer = []
+
+
+def _parse_etf_count_html(html: str) -> Optional[str]:
+    """Return the published filtered-results string, or None when absent."""
+    parser = ETFCountParser()
+    parser.feed(html)
+    return parser.count
+
+
 def _fetch_url(url: str) -> str:
     """Fetch a JustETF page, raising typed errors on failure."""
     headers = {
@@ -541,6 +594,11 @@ def _fetch_html(isin: str, language: str) -> str:
 def _fetch_homepage(language: str) -> str:
     """Fetch the JustETF home page for a language, raising typed errors."""
     return _fetch_url(f"https://www.justetf.com/{language}/")
+
+
+def _fetch_screener(language: str) -> str:
+    """Fetch the canonical screener page for a language, raising typed errors."""
+    return _fetch_url(SCREENER_URL_TEMPLATE.format(language=language.lower()))
 
 
 def _parse_html(html: str) -> Dict:
@@ -719,6 +777,87 @@ def getPopularETFs(language: str,
         return -1
     except Exception as e:
         print("\nERROR: Unexpected error occurred while scraping the popular ETFs")
+        print(f"DEBUG: The error the program runned in is \"{e}\"")
+        return -1
+
+
+def _etf_count_cache_key(language: str) -> str:
+    """Cache key of the published count; cannot collide with other keys."""
+    return f"etf_count_{language.lower()}"
+
+
+def _get_etf_count_raw_with_meta(
+        language: str,
+        max_age: Optional[float] = None) -> Tuple[str, float, bool]:
+    """
+    Typed core for the screener's ETF count: (raw string, timestamp, from_cache).
+
+    The raw published string is cached per language under `etf_count_{language}`
+    and normalised on each call. Raises UnsupportedLanguageError before any
+    network access, UpstreamTimeoutError, or UpstreamError (including when the
+    count element is absent or non-numeric).
+    """
+    language = (language or "").lower()
+    _validate_language(language)
+
+    cache_key = _etf_count_cache_key(language)
+    cached = _cache_lookup(cache_key, max_age=max_age)
+    if cached is not None:
+        raw_count, timestamp = cached
+        return raw_count, timestamp, True
+
+    html = _fetch_screener(language)
+    raw_count = _parse_etf_count_html(html)
+    parsed = _count_to_int(raw_count)
+    if raw_count is None or parsed is None or parsed < 0:
+        raise UpstreamError(
+            "Filtered-results count not found on the JustETF screener page")
+    timestamp = _cache_store(cache_key, raw_count)
+    return raw_count, timestamp, False
+
+
+def get_etf_count_data_with_meta(
+        language: str,
+        max_age: Optional[float] = None) -> Tuple[Dict, float, bool]:
+    """
+    Typed ETF-count access with cache metadata.
+
+    Returns (normalised dict, fetch timestamp, from_cache). Mirror of
+    `get_popular_data_with_meta` for the screener's published total.
+    """
+    language = (language or "").lower()
+    raw_count, timestamp, from_cache = _get_etf_count_raw_with_meta(
+        language, max_age=max_age)
+    data = normalise_etf_count(
+        raw_count, language=language, scraped_at=_epoch_to_iso(timestamp))
+    return data, timestamp, from_cache
+
+
+def get_etf_count_data(language: str, max_age: Optional[float] = None) -> Dict:
+    """
+    Return the screener's published ETF count as structured data.
+
+    Typed core: raises UnsupportedLanguageError, UpstreamTimeoutError or
+    UpstreamError instead of returning -1.
+    """
+    data, _, _ = get_etf_count_data_with_meta(language, max_age=max_age)
+    return data
+
+
+def getETFCount(language: str,
+                max_age: Optional[float] = None) -> Union[Dict, int]:
+    """
+    Legacy wrapper for the screener's ETF count: returns -1 instead of raising.
+
+    Same error contract as getPopularETFs().
+    """
+    try:
+        return get_etf_count_data(language, max_age=max_age)
+    except ETFError as e:
+        print(f"\nERROR: {e}")
+        return -1
+    except Exception as e:
+        print("\nERROR: Unexpected error occurred while scraping the ETF count")
         print(f"DEBUG: The error the program runned in is \"{e}\"")
         return -1
 
