@@ -18,6 +18,7 @@ There are two versions of the software: one in Italian and one in English. Only 
 - Public JSON **HTTP API** (FastAPI) with caching, CORS and rate limiting
 - Additional Amundi ETF provider exposed at `GET /amundi/{isin}`
 - BlackRock/iShares ETF provider exposed at `GET /blackrock/{identifier}` (ISIN or ticker, US and EMEA)
+- Invesco ETF/ETC provider exposed at `GET /invesco/{isin}` (ES account, ETFs and physical ETCs)
 
 ## Issues
 - Unfortunately, it's not possible to determine if an ISIN exists or not. If the ISIN does not exist, the program will encounter a general error.
@@ -109,6 +110,8 @@ postgres_store.store_amundi_snapshot(data)    # upsert one normalized Amundi doc
 postgres_store.get_amundi_snapshot("LU1681043599", "en")  # read it back
 postgres_store.store_blackrock_snapshot(data)  # upsert one normalized BlackRock document
 postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en")  # read it back
+postgres_store.store_invesco_snapshot(data)    # upsert one normalized Invesco document
+postgres_store.get_invesco_snapshot("IE00BFZXGZ54", "es")  # read it back
 postgres_store.history("IE00B4L5Y983")         # all stored scrapes (trend analysis)
 postgres_store.close_pool()             # close the pool on shutdown
 ```
@@ -133,6 +136,7 @@ at the store boundary, so the JSON response shape does not change.
 | `scrape_history` | one row per scrape | `id` (uuid4 hex) |
 | `amundi_snapshots` | one normalized Amundi document per ISIN+language | `(isin, language)` |
 | `blackrock_snapshots` | one normalized BlackRock/iShares document per ISIN+language | `(isin, language)` |
+| `invesco_snapshots` | one normalized Invesco document per ISIN+language | `(isin, language)` |
 
 
 ## HTTP API (FastAPI)
@@ -157,7 +161,7 @@ uvicorn api:app --app-dir src --reload
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | Service info + link to `/docs` |
-| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, version}` |
+| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, invesco_timeout, version}` |
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
@@ -166,6 +170,7 @@ uvicorn api:app --app-dir src --reload
 | GET | `/catalog` | Deduplicated catalog of stored ETFs (`{count, etfs}`, optional `q` filter) |
 | GET | `/amundi/{isin}` | Structured ETF data from Amundi |
 | GET | `/blackrock/{identifier}` | Structured ETF data from BlackRock/iShares (ISIN or ticker) |
+| GET | `/invesco/{isin}` | Structured ETF/ETC data from Invesco |
 
 `/etf/{isin}` query parameters:
 
@@ -387,10 +392,78 @@ endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
 `blackrock_snapshots`, per-key locking (`("blackrock", isin, language)`) and
 shared upstream concurrency budget as the other providers.
 
+### Invesco endpoint
+
+`GET /invesco/{isin}` retrieves ETF and physical ETC data directly from
+Invesco's internal JSON API (`dng-api.invesco.com`, the `es_ES` account). It
+is independent from `/etf/{isin}`, `/amundi/{isin}` and
+`/blackrock/{identifier}`; a failure on one source never affects the others.
+The `{isin}` must be a 12-character ISIN.
+
+**Product routing by share-class type**
+
+The endpoint first resolves the share-class root document, then routes on
+`account.productType`:
+
+- **ETF** → holdings come from the index holdings endpoint
+  (`holdings/index`). Weights are percentages exactly as published by
+  Invesco (no rescaling), rounded to two decimals. Security names have HTML
+  entities decoded.
+- **ETC** (e.g. Invesco Physical Gold ETC) → holdings come from the weighted
+  fund holdings with the benchmark-composition breakdown
+  (`weightedHoldings/fund?breakdown=benchmarkComposition&productCode=ETC&replicationMethod=Physical&assetType=Commodity`).
+  Each entry maps to a position with `name` and `weight_pct`; `isin`, `cusip`,
+  `sector`, `country` and `currency` are `null`.
+- **Unknown ISIN** → Invesco answers `200 {}` on every endpoint; the API
+  maps this to `404` without fetching holdings.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Accepted for consistency; responses are always Spanish (`language: "es"`) because only the `es_ES` account is used |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full Invesco position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/invesco/IE00BFZXGZ54" | jq
+curl -s "http://localhost:8000/invesco/IE00B579F325" | jq
+curl -s "http://localhost:8000/invesco/IE00BFZXGZ54?composition=true" | jq
+curl -s -i "http://localhost:8000/invesco/IE00BFZXGZ54?fresh=true"
+```
+
+The response contains `isin`, `product_id` (the ISIN), `name`, `ticker`,
+`url` (`null` in v1), `language` (`es`), `as_of_date`, `characteristics`,
+`num_holdings`, `top_10_weight_pct`, `holdings` (top ten), `countries` and
+`sectors` (top five, best-effort), `performance` (`{}` in v1), `composition`
+and `scraped_at`.
+
+`characteristics` includes `ter` (parsed from the fund management charge
+percent string, e.g. `"0.3%"` → `0.3`), `aum` (`null` — Invesco does not
+supply it on this plane), `benchmark`, `replication_method`,
+`distribution_frequency`, `currency`, `currency_hedged`, `domicile`,
+`inception_date`, `asset_class`, `management_style`, `investment_region`,
+`fund_focus`, `product_type` and `sfdr_classification`; missing values are
+`null`.
+
+**Best-effort sector/country breakdowns.** For ETFs, `countries` and
+`sectors` come from the `weightedHoldings/fund` breakdown calls
+(`breakdown=country` / `breakdown=sector`) using the full invesco.com/es
+query template. Names are humanized from Invesco's joined camelCase forms
+(e.g. `UnitedStates` → `United States`, `Cashand/orDerivatives` →
+`Cash and/or Derivatives`); negative values are kept as published. Any
+failure (HTTP error, timeout, empty document) yields an empty list for that
+field only — the endpoint still responds `200`. ETCs always return empty
+`countries` and `sectors` without calling the breakdown endpoints.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`invesco_snapshots`, per-key locking (`("invesco", isin, "es")`) and shared
+upstream concurrency budget as the other providers.
+
 ### Catalog endpoint
 
 `GET /catalog` lists every ETF already stored in PostgreSQL across the JustETF,
-Amundi and BlackRock snapshot tables. It is served only from the database and
+Amundi, BlackRock and Invesco snapshot tables. It is served only from the database and
 never calls an upstream source, so it is the discovery endpoint for the cached
 catalog. Items are deduplicated by ISIN (one item per ISIN even when several
 sources or languages store it) and ordered by ISIN:
@@ -422,12 +495,12 @@ An empty catalog is `200` with `count: 0`; a missing or unreachable database is
 1. **PostgreSQL snapshot** — if `scraped_at` is within `ETF_API_CACHE_TTL` it is
    served instantly (`X-Data-Source: cache`). JustETF snapshots live in `etfs`;
    Amundi snapshots live in `amundi_snapshots`; BlackRock snapshots live in
-   `blackrock_snapshots`.
+   `blackrock_snapshots`; Invesco snapshots live in `invesco_snapshots`.
 2. **In-memory cache** — parsed pages/documents are kept per process and per
    source with the same TTL.
 3. **Live fetch** — only when both caches are stale; the result is stored in
    PostgreSQL best-effort. A database outage never breaks `/etf/{isin}`,
-   `/amundi/{isin}` or `/blackrock/{identifier}`.
+   `/amundi/{isin}`, `/blackrock/{identifier}` or `/invesco/{isin}`.
 
 Simultaneous requests for the same `(source, isin, language)` are serialized to
 avoid cache stampedes, and at most `ETF_API_SCRAPE_CONCURRENCY` upstream requests
@@ -437,8 +510,8 @@ run at once. If the queue is saturated the API returns `503` with `Retry-After`.
 | Case | HTTP |
 |------|------|
 | Invalid ISIN/ticker format, unsupported language, or ambiguous ticker without `region` | `400` |
-| ISIN/ticker not found on JustETF, Amundi or BlackRock/iShares | `404` |
-| JustETF, Amundi or iShares timeout | `504` |
+| ISIN/ticker not found on JustETF, Amundi, BlackRock/iShares or Invesco | `404` |
+| JustETF, Amundi, iShares or Invesco timeout | `504` |
 | Other upstream failure (403/5xx/network/malformed) | `502` |
 | Database unavailable on `/etf/{isin}/history` or `/catalog` | `503` |
 | Upstream queue saturated | `503` + `Retry-After` |
@@ -463,6 +536,8 @@ the real environment:
 | `BLACKROCK_API_TIMEOUT` | `30` | BlackRock/iShares request timeout in seconds |
 | `BLACKROCK_CATALOG_TTL` | `21600` | In-memory US/EMEA catalog cache TTL in seconds (6 hours) |
 | `BLACKROCK_CA_BUNDLE` | — | Custom CA bundle for iShares TLS (certifi is the default) |
+| `INVESCO_API_TIMEOUT` | `30` | Invesco request timeout in seconds |
+| `INVESCO_CA_BUNDLE` | — | Custom CA bundle for Invesco TLS (certifi is the default) |
 | `DATABASE_URL` | — | Aiven Service URI (or `PGHOST`/`PG*` fallback) |
 | `DB_POOL_MIN` | `1` | Minimum pooled PostgreSQL connections |
 | `DB_POOL_MAX` | `5` | Maximum pooled PostgreSQL connections |
@@ -488,8 +563,9 @@ the real environment:
 pip install -r requirements-dev.txt
 python -m pytest tests
 ```
-The tests are network-free: the scraper, Amundi and BlackRock clients and the
-PostgreSQL store are mocked (with trimmed iShares catalog/holdings fixtures).
+The tests are network-free: the scraper, Amundi, BlackRock and Invesco clients and the
+PostgreSQL store are mocked (with trimmed iShares catalog/holdings fixtures and
+Invesco share-class/holdings fixtures).
 Set `POSTGRES_TEST_DATABASE_URL` to also run the opt-in integration test
 against a real database.
 

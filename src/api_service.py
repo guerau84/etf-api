@@ -31,6 +31,7 @@ import postgres_store as db_store  # noqa: E402  (import order is intentional)
 import JustETFScraper_modern as scraper  # noqa: E402
 import amundi_client  # noqa: E402
 import blackrock_client  # noqa: E402
+import invesco_client  # noqa: E402
 
 logger = logging.getLogger("justetf.api")
 
@@ -232,6 +233,38 @@ def _db_store_blackrock(data: Dict) -> None:
                 data.get("isin"), data.get("language"))
     except Exception:
         logger.warning("PostgreSQL store_blackrock_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_invesco(isin: str, language: str) -> Optional[Dict]:
+    """Read an Invesco snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_invesco_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_invesco_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_invesco_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_invesco(data: Dict) -> None:
+    """Persist an Invesco snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_invesco_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_invesco_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_invesco_snapshot raised for %s/%s",
                        data.get("isin"), data.get("language"), exc_info=True)
 
 
@@ -529,6 +562,68 @@ def get_blackrock(identifier: str, region: Optional[str] = None,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_invesco(isin: str, language: str = "es", fresh: bool = False,
+                max_age: Optional[int] = None,
+                include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return an Invesco ETF/ETC snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, Invesco in-memory cache, live Invesco call.
+    The account is fixed to `es_ES`; `language` is accepted for consistency
+    but the stored/returned document always uses `es`.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    # Fixed es_ES account: `language` is accepted for API consistency but the
+    # stored/returned document is always Spanish, so cache keys stay canonical.
+    language = "es"
+    invesco_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_invesco(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    invesco_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="invesco")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = invesco_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_invesco(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            invesco_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -586,8 +681,9 @@ def health() -> Dict[str, Any]:
         "database_configured": db_store.is_configured(),
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
-        "sources": ["justetf", "amundi", "blackrock"],
+        "sources": ["justetf", "amundi", "blackrock", "invesco"],
         "amundi_timeout": amundi_client.timeout_seconds(),
         "blackrock_timeout": blackrock_client.timeout_seconds(),
+        "invesco_timeout": invesco_client.timeout_seconds(),
         "version": API_VERSION,
     }

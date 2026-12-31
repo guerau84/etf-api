@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 
 import api_service
 import blackrock_client
+import invesco_client
 import JustETFScraper_modern as scraper
 from rate_limit import RateLimitMiddleware
 
@@ -137,11 +138,11 @@ def root():
         "version": VERSION,
         "docs": "/docs",
         "openapi": "/openapi.json",
-        "sources": ["justetf", "amundi", "blackrock"],
+        "sources": ["justetf", "amundi", "blackrock", "invesco"],
         "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
                       "/etf/{isin}/history",
                       "/etfs/count", "/etfs/popular", "/amundi/{isin}",
-                      "/blackrock/{identifier}"],
+                      "/blackrock/{identifier}", "/invesco/{isin}"],
     }
 
 
@@ -286,6 +287,30 @@ def get_blackrock(request: Request,
     return response
 
 
+@router.get("/invesco/{isin}")
+def get_invesco(request: Request,
+                isin: str,
+                language: Optional[str] = None,
+                fresh: bool = False,
+                max_age: Optional[int] = Query(None, ge=0, le=86400),
+                composition: bool = False):
+    """
+    Return structured ETF/ETC data from Invesco.
+
+    - `language`: accepted for consistency; responses are always Spanish
+      (`language: "es"`) because only the es_ES account is used
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full Invesco position list
+    """
+    # Spanish account only in this change; the client returns language "es".
+    result = api_service.get_invesco(
+        isin, language="es", fresh=fresh,
+        max_age=max_age, include_composition=composition)
+
+    return _data_response(result)
+
+
 @router.get("/etf/{isin}/history")
 def get_history(request: Request,
                 isin: str,
@@ -375,8 +400,8 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="ETF Data API",
         description=(
-            "Structured JSON API for JustETF, Amundi and BlackRock/iShares "
-            "ETF data, backed by a PostgreSQL cache with TTL and live "
+            "Structured JSON API for JustETF, Amundi, BlackRock/iShares and "
+            "Invesco ETF data, backed by a PostgreSQL cache with TTL and live "
             "upstream fallbacks."
         ),
         version=VERSION,
