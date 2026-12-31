@@ -27,4 +27,4 @@
 ## 5. Integration verification
 
 - [x] 5.1 Run the full network-free suite (`python -m pytest tests`) and confirm no regressions in JustETF/Amundi/BlackRock/Invesco tests
-- [ ] 5.2 Live smoke test against a running API: `GET /jpmorgan/IE00BJRCLL96` (equity, 200 with performance), `GET /jpmorgan/IE00BF59RW70` (bond), `?language=en` (served `en`), an unknown ISIN → `404`, `?composition=true`, and `GET /catalog` listing `"jpmorgan"` after the requests; verified by the actual `200`/`404` responses
+- [x] 5.2 Live smoke test against a running API: `GET /jpmorgan/IE00BJRCLL96` (equity, 200 with performance), `GET /jpmorgan/IE00BF59RW70` (bond), `?language=en` (served `en`), an unknown ISIN → `404`, `?composition=true`, and `GET /catalog` listing `"jpmorgan"` after the requests; verified by the actual `200`/`404` responses
