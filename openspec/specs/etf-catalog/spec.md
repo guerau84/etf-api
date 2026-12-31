@@ -8,7 +8,7 @@ Expose a deduplicated inventory of every ISIN stored in PostgreSQL across the Ju
 
 ### Requirement: Dedicated catalog endpoint
 
-The system SHALL expose `GET /catalog` returning every ISIN stored in PostgreSQL across the JustETF, Amundi, BlackRock and Invesco snapshot tables. The endpoint SHALL be served only from PostgreSQL and MUST NOT call JustETF, Amundi, iShares or Invesco. Existing detail endpoints SHALL remain unchanged.
+The system SHALL expose `GET /catalog` returning every ISIN stored in PostgreSQL across the JustETF, Amundi, BlackRock, Invesco and BitwiseInvestments snapshot tables. The endpoint SHALL be served only from PostgreSQL and MUST NOT call JustETF, Amundi, iShares, Invesco or `etc_info.json`. Existing detail endpoints SHALL remain unchanged.
 
 #### Scenario: Catalog is listed from the database
 
@@ -26,6 +26,12 @@ The system SHALL expose `GET /catalog` returning every ISIN stored in PostgreSQL
 - **WHEN** `IE00BFZXGZ54` is stored in `invesco_snapshots`
 - **THEN** the catalog contains one item for `IE00BFZXGZ54`
 - **AND** its `sources` list contains `invesco`
+
+#### Scenario: BitwiseInvestments ISIN is listed
+
+- **WHEN** `DE000A27Z304` is stored in `bitwiseinvestments_snapshots`
+- **THEN** the catalog contains one item for `DE000A27Z304`
+- **AND** its `sources` list contains `bitwiseinvestments`
 
 ### Requirement: Deduplication by ISIN
 
