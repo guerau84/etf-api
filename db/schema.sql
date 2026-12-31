@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS xtrackers_snapshots (
     PRIMARY KEY (isin, language)
 );
 
+CREATE TABLE IF NOT EXISTS wisdomtree_snapshots (
+    isin        TEXT NOT NULL,
+    language    TEXT NOT NULL,
+    data        JSONB NOT NULL,
+    scraped_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (isin, language)
+);
+
 CREATE INDEX IF NOT EXISTS idx_etfs_scraped_at
     ON etfs (scraped_at);
 
@@ -136,3 +144,6 @@ CREATE INDEX IF NOT EXISTS idx_jpmorgan_snapshots_scraped_at
 
 CREATE INDEX IF NOT EXISTS idx_xtrackers_snapshots_scraped_at
     ON xtrackers_snapshots (scraped_at);
+
+CREATE INDEX IF NOT EXISTS idx_wisdomtree_snapshots_scraped_at
+    ON wisdomtree_snapshots (scraped_at);

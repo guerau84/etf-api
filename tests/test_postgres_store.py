@@ -224,13 +224,13 @@ _SCHEMA_SQL_PATH = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 def test_schema_sql_defines_all_tables_and_indexes():
     sql = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
 
-    assert sql.count("CREATE TABLE IF NOT EXISTS") == 10
-    assert sql.count("CREATE INDEX IF NOT EXISTS") == 7
-    assert sql.count("TIMESTAMPTZ") >= 10
+    assert sql.count("CREATE TABLE IF NOT EXISTS") == 11
+    assert sql.count("CREATE INDEX IF NOT EXISTS") == 8
+    assert sql.count("TIMESTAMPTZ") >= 11
     for table in ("etfs", "etf_holdings", "etf_countries", "etf_sectors",
                   "scrape_history", "amundi_snapshots", "blackrock_snapshots",
                   "invesco_snapshots", "jpmorgan_snapshots",
-                  "xtrackers_snapshots"):
+                  "xtrackers_snapshots", "wisdomtree_snapshots"):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in sql
 
 
@@ -426,13 +426,14 @@ def test_list_catalog_aggregates_three_sources(fake_pool):
     sql, params = fake_pool.statements[0]
     normalized = " ".join(sql.split())
     # One UNION ALL branch per source table.
-    assert normalized.count("UNION ALL") == 5
+    assert normalized.count("UNION ALL") == 6
     assert "FROM etfs" in normalized
     assert "FROM amundi_snapshots" in normalized
     assert "FROM blackrock_snapshots" in normalized
     assert "FROM invesco_snapshots" in normalized
     assert "FROM jpmorgan_snapshots" in normalized
     assert "FROM xtrackers_snapshots" in normalized
+    assert "FROM wisdomtree_snapshots" in normalized
     # JSONB ticker/name extraction for the snapshot tables.
     assert "data->>'ticker'" in normalized
     assert "data->>'name'" in normalized

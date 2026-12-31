@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 api_service - business logic for the JustETF, Amundi, BlackRock, Invesco,
-J.P. Morgan and Xtrackers HTTP API.
+J.P. Morgan, Xtrackers and WisdomTree HTTP API.
 
 This module deliberately does not import FastAPI: it can be used (and tested)
 without the web framework. It implements the cache-first strategy for both
@@ -35,6 +35,7 @@ import amundi_client  # noqa: E402
 import blackrock_client  # noqa: E402
 import invesco_client  # noqa: E402
 import jpmorgan_client  # noqa: E402
+import wisdomtree_client  # noqa: E402
 import xtrackers_client  # noqa: E402
 
 logger = logging.getLogger("justetf.api")
@@ -333,6 +334,38 @@ def _db_store_xtrackers(data: Dict) -> None:
                            data.get("isin"), data.get("language"))
     except Exception:
         logger.warning("PostgreSQL store_xtrackers_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_wisdomtree(isin: str, language: str) -> Optional[Dict]:
+    """Read a WisdomTree snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_wisdomtree_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_wisdomtree_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_wisdomtree_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_wisdomtree(data: Dict) -> None:
+    """Persist a WisdomTree snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_wisdomtree_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_wisdomtree_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_wisdomtree_snapshot raised for %s/%s",
                        data.get("isin"), data.get("language"), exc_info=True)
 
 
@@ -817,6 +850,68 @@ def get_xtrackers(isin: str, language: str = "en", fresh: bool = False,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_wisdomtree(isin: str, language: str = "en", fresh: bool = False,
+                   max_age: Optional[int] = None,
+                   include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a WisdomTree ETF snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, WisdomTree in-memory cache, live WisdomTree call.
+    `language` is accepted for consistency but the stored/returned document is
+    always English (`en`), so cache and persistence keys stay canonical.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    # Fixed English documents: `language` is accepted for API consistency but
+    # the stored/returned document is always "en", so cache keys stay canonical.
+    language = "en"
+    wisdomtree_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_wisdomtree(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    wisdomtree_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="wisdomtree")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = wisdomtree_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_wisdomtree(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            wisdomtree_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -875,11 +970,12 @@ def health() -> Dict[str, Any]:
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
         "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan",
-                    "xtrackers"],
+                    "xtrackers", "wisdomtree"],
         "amundi_timeout": amundi_client.timeout_seconds(),
         "blackrock_timeout": blackrock_client.timeout_seconds(),
         "invesco_timeout": invesco_client.timeout_seconds(),
         "jpmorgan_timeout": jpmorgan_client.timeout_seconds(),
         "xtrackers_timeout": xtrackers_client.timeout_seconds(),
+        "wisdomtree_timeout": wisdomtree_client.timeout_seconds(),
         "version": API_VERSION,
     }
