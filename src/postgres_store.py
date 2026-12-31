@@ -1042,6 +1042,109 @@ def get_wisdomtree_snapshot(isin: str, language: str) -> Union[Dict, None, int]:
     return document
 
 
+def store_bitwiseinvestments_snapshot(data: Dict) -> int:
+    """
+    Persist one normalised Bitwise Investments document as a JSONB snapshot.
+
+    Keyed by (isin, crypto, language) because the caller supplies the crypto.
+    Returns 0 on success, 0 (skipped, with a warning) when the database is not
+    configured, -1 on failure. Persistence is always best-effort for the API.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    if not isinstance(data, dict) or not data.get("isin") \
+            or not data.get("language") \
+            or not (data.get("holdings") or [{}])[0].get("name"):
+        print("ERROR: store_bitwiseinvestments_snapshot requires a dict with "
+              "at least 'isin', 'language' and a holding name")
+        return -1
+
+    isin = str(data["isin"]).upper()
+    language = str(data["language"]).lower()
+    # Extract the canonical crypto from the holding name
+    holdings = data.get("holdings") or []
+    crypto = holdings[0].get("name") if holdings else "Unknown"
+    crypto = str(crypto)
+    scraped_at = _to_timestamp(data.get("scraped_at"))
+    if scraped_at is None:
+        scraped_at = datetime.now(timezone.utc)
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO bitwiseinvestments_snapshots "
+                    "(isin, crypto, language, data, scraped_at) "
+                    "VALUES (%s, %s, %s, %s, %s) "
+                    "ON CONFLICT (isin, crypto, language) DO UPDATE SET "
+                    "data = EXCLUDED.data, scraped_at = EXCLUDED.scraped_at",
+                    (isin, crypto, language, Jsonb(data), scraped_at))
+        return 0
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while storing Bitwise Investments "
+              f"snapshot: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while storing Bitwise Investments "
+              f"snapshot: {e}")
+        return -1
+
+
+def get_bitwiseinvestments_snapshot(isin: str, crypto: str,
+                                    language: str) -> Union[Dict, None, int]:
+    """
+    Read the latest Bitwise Investments snapshot for (isin, crypto, language).
+
+    Returns the JSON document with an ISO-8601 `scraped_at`, None when missing,
+    or -1 on failure. The document is stored whole, so the response shape is
+    preserved exactly across the database round-trip.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    isin = isin.upper()
+    crypto = str(crypto)
+    language = language.lower()
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT data, scraped_at FROM bitwiseinvestments_snapshots "
+                    "WHERE isin = %s AND crypto = %s AND language = %s",
+                    (isin, crypto, language))
+                row = cur.fetchone()
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while reading Bitwise Investments "
+              f"snapshot: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while reading Bitwise Investments "
+              f"snapshot: {e}")
+        return -1
+
+    if not row:
+        return None
+    document = row["data"]
+    if isinstance(document, str):
+        try:
+            document = json.loads(document)
+        except ValueError:
+            print("ERROR: Stored Bitwise Investments snapshot is not valid JSON")
+            return -1
+    if not isinstance(document, dict):
+        print("ERROR: Stored Bitwise Investments snapshot is not a JSON object")
+        return -1
+    document = dict(document)
+    document["scraped_at"] = _to_iso_utc(row["scraped_at"])
+    return document
+
+
 def history(isin: str, language: Optional[str] = None) -> Union[List[Dict], None, int]:
     """
     Return the scrape_history rows for an ISIN (optionally filtered by
@@ -1105,6 +1208,9 @@ WITH catalog AS (
     UNION ALL
     SELECT isin, data->>'ticker', data->>'name', 'wisdomtree', scraped_at
       FROM wisdomtree_snapshots
+    UNION ALL
+    SELECT isin, data->>'ticker', data->>'name', 'bitwiseinvestments', scraped_at
+      FROM bitwiseinvestments_snapshots
 ),
 aggregated AS (
     SELECT isin,
