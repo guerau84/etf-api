@@ -32,6 +32,7 @@ import JustETFScraper_modern as scraper  # noqa: E402
 import amundi_client  # noqa: E402
 import blackrock_client  # noqa: E402
 import invesco_client  # noqa: E402
+import jpmorgan_client  # noqa: E402
 
 logger = logging.getLogger("justetf.api")
 
@@ -265,6 +266,38 @@ def _db_store_invesco(data: Dict) -> None:
                            data.get("isin"), data.get("language"))
     except Exception:
         logger.warning("PostgreSQL store_invesco_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_jpmorgan(isin: str, language: str) -> Optional[Dict]:
+    """Read a J.P. Morgan snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_jpmorgan_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_jpmorgan_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_jpmorgan_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_jpmorgan(data: Dict) -> None:
+    """Persist a J.P. Morgan snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_jpmorgan_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_jpmorgan_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_jpmorgan_snapshot raised for %s/%s",
                        data.get("isin"), data.get("language"), exc_info=True)
 
 
@@ -624,6 +657,67 @@ def get_invesco(isin: str, language: str = "es", fresh: bool = False,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_jpmorgan(isin: str, language: str = "es", fresh: bool = False,
+                 max_age: Optional[int] = None,
+                 include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a J.P. Morgan ETF snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, J.P. Morgan in-memory cache, live J.P. Morgan
+    call. The language is resolved through the verified-locale whitelist
+    (unsupported languages fall back to `es`); the served language is used
+    for cache and persistence keys.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    language = (language or "es").lower()
+    jpmorgan_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_jpmorgan(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    jpmorgan_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="jpmorgan")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = jpmorgan_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_jpmorgan(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            jpmorgan_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -681,9 +775,10 @@ def health() -> Dict[str, Any]:
         "database_configured": db_store.is_configured(),
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
-        "sources": ["justetf", "amundi", "blackrock", "invesco"],
+        "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan"],
         "amundi_timeout": amundi_client.timeout_seconds(),
         "blackrock_timeout": blackrock_client.timeout_seconds(),
         "invesco_timeout": invesco_client.timeout_seconds(),
+        "jpmorgan_timeout": jpmorgan_client.timeout_seconds(),
         "version": API_VERSION,
     }

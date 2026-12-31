@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 import api_service
 import blackrock_client
 import invesco_client
+import jpmorgan_client
 import JustETFScraper_modern as scraper
 from rate_limit import RateLimitMiddleware
 
@@ -68,6 +69,41 @@ def _resolve_any_language(language: Optional[str],
             if primary:
                 return primary
     return "en"
+
+
+def _resolve_jpmorgan_language(language: Optional[str],
+                                accept_language: Optional[str]) -> str:
+    """
+    Resolve the J.P. Morgan language.
+
+    Explicit `?language=` wins. Otherwise the highest-quality Accept-Language
+    tag is used (primary subtag only), falling back to "es" (the supplied
+    plane). The client normalises through the verified-locale whitelist;
+    unsupported languages are served as "es".
+    """
+    if language:
+        return language.lower()
+    if accept_language:
+        candidates = []
+        for index, part in enumerate(accept_language.split(",")):
+            pieces = part.split(";")
+            tag = pieces[0].strip().lower()
+            if not tag or tag == "*":
+                continue
+            quality = 1.0
+            for piece in pieces[1:]:
+                piece = piece.strip()
+                if piece.startswith("q="):
+                    try:
+                        quality = float(piece[2:])
+                    except ValueError:
+                        quality = 0.0
+            candidates.append((-quality, index, tag))
+        for _, _, tag in sorted(candidates):
+            primary = tag.split("-")[0]
+            if primary:
+                return primary
+    return "es"
 
 
 def _resolve_language(language: Optional[str],
@@ -138,11 +174,12 @@ def root():
         "version": VERSION,
         "docs": "/docs",
         "openapi": "/openapi.json",
-        "sources": ["justetf", "amundi", "blackrock", "invesco"],
+        "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan"],
         "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
                       "/etf/{isin}/history",
                       "/etfs/count", "/etfs/popular", "/amundi/{isin}",
-                      "/blackrock/{identifier}", "/invesco/{isin}"],
+                      "/blackrock/{identifier}", "/invesco/{isin}",
+                      "/jpmorgan/{isin}"],
     }
 
 
@@ -311,6 +348,31 @@ def get_invesco(request: Request,
     return _data_response(result)
 
 
+@router.get("/jpmorgan/{isin}")
+def get_jpmorgan(request: Request,
+                 isin: str,
+                 language: Optional[str] = None,
+                 fresh: bool = False,
+                 max_age: Optional[int] = Query(None, ge=0, le=86400),
+                 composition: bool = False):
+    """
+    Return structured ETF data from J.P. Morgan Asset Management.
+
+    - `language`: verified locales are es, en, de, fr, it, pt; falls back to
+      Accept-Language, then "es". Unsupported languages are served as "es".
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full J.P. Morgan position list
+    """
+    resolved_language = _resolve_jpmorgan_language(
+        language, request.headers.get("accept-language"))
+    result = api_service.get_jpmorgan(
+        isin, resolved_language, fresh=fresh, max_age=max_age,
+        include_composition=composition)
+
+    return _data_response(result)
+
+
 @router.get("/etf/{isin}/history")
 def get_history(request: Request,
                 isin: str,
@@ -400,9 +462,9 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="ETF Data API",
         description=(
-            "Structured JSON API for JustETF, Amundi, BlackRock/iShares and "
-            "Invesco ETF data, backed by a PostgreSQL cache with TTL and live "
-            "upstream fallbacks."
+            "Structured JSON API for JustETF, Amundi, BlackRock/iShares, "
+            "Invesco and J.P. Morgan ETF data, backed by a PostgreSQL cache "
+            "with TTL and live upstream fallbacks."
         ),
         version=VERSION,
         lifespan=lifespan,
