@@ -1,0 +1,36 @@
+{
+  "effectiveDate": "2026-12-31",
+  "lastModified": "2026-10-12T20:55:04Z",
+  "shareClassCurrency": "USD",
+  "shareClassFullName": "Invesco EQQQ Nasdaq-100 UCITS ETF Acc",
+  "shareClassInceptionDate": "2018-09-24",
+  "replicationMethod": "Physical",
+  "hedgedIndicator": false,
+  "distributionFrequency": "Accumulating",
+  "account": {
+    "accountName": "Invesco EQQQ Nasdaq-100 UCITS ETF",
+    "currency": "USD",
+    "domicileCountry": "IE",
+    "inceptionDate": "2002-12-02",
+    "fundFocus": "Large cap",
+    "region": "US",
+    "productType": "ETF",
+    "sfdrClassification": ["article6"]
+  },
+  "investmentStrategy": {
+    "assetType": "Equity",
+    "managementStyle": "PASSIVE"
+  },
+  "aliases": {
+    "isin": "IE00BFZXGZ54",
+    "ticker": "EQAC"
+  },
+  "shareclassCharges": {
+    "fundManagementCharge": "0.3%"
+  },
+  "benchmarkRelationships": [
+    {
+      "benchmarkFullName": "NASDAQ - 100 Notional NTR Index"
+    }
+  ]
+}

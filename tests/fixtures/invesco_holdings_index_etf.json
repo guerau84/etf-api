@@ -1,0 +1,29 @@
+{
+  "effectiveDate": "2026-12-30",
+  "holdings": [
+    {
+      "name": "APPLE INC USD0.00001",
+      "isin": "US0378331005",
+      "cusip": "037833100",
+      "weight": 7.5659
+    },
+    {
+      "name": "MICROSOFT CORP USD0.00000625",
+      "isin": "US5949181045",
+      "cusip": "594918104",
+      "weight": 5.2554
+    },
+    {
+      "name": "NVIDIA CORP USD0.001",
+      "isin": "US67066G1040",
+      "cusip": "67066G104",
+      "weight": 5.0436
+    },
+    {
+      "name": "JOHNSON &amp; JOHNSON",
+      "isin": "US4781601046",
+      "cusip": "478160104",
+      "weight": 2.1234
+    }
+  ]
+}
