@@ -16,13 +16,12 @@ Verified upstream behavior of `FundsMarketingHandler/product-data`
 (live probes, Dec 2026):
 
 - One GET per ISIN returns the whole document:
-  `?cusip={isin}&country=es&role=per&language=es&userLoggedIn=false&version=9.22.2_1797926000`
+  `https://am.jpmorgan.com/FundsMarketingHandler/product-data?cusip={isin}&country=es&role=per&language=es&userLoggedIn=false`
   → `200 application/json`, `{"fundData": {...}, "error": null}`, ~270–670 KB,
-  ~1 s, no special headers required (plain `urllib` default UA works). The
-  `version` parameter is ignored upstream (bogus or absent values answer
-  identically); it is kept as a constant copied from the live site. Sending
-  `Accept-Encoding: gzip` returns a gzipped body, so parsing must tolerate
-  it (copy Invesco's gzip-magic handling; do not request gzip explicitly).
+  ~1 s, no special headers required (plain `urllib` default UA works).
+  Sending `Accept-Encoding: gzip` returns a gzipped body, so parsing must
+  tolerate it (copy Invesco's gzip-magic handling; do not request gzip
+  explicitly).
 - Identity lives under `fundData.shareClass`: `name`
   (`JPM Global Equity Multi-Factor UCITS ETF - USD (acc)`), `ticker`
   (`JPGL`), `cusip` (holds the ISIN; `isin` itself is `null`), `categoryCode`
@@ -176,8 +175,6 @@ uses the shared `_data_response` helper.
 - [Locale whitelist is incomplete (e.g. `nl` falls back to `es`)] →
   Only locales probed live are passed through; extending the map later is
   a constant change per verified locale.
-- [The `version` query constant goes stale] → Verified ignored upstream;
-  even a bogus value answers `200`, so staleness cannot break the client.
 - [New `jpmorgan_snapshots` table must exist before deploy] →
   `db/schema.sql` is re-runnable (`IF NOT EXISTS`); without it the
   endpoint still serves live data (best-effort persistence), only DB
