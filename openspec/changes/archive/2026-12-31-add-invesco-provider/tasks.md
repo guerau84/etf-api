@@ -27,4 +27,4 @@
 ## 5. Integration verification
 
 - [x] 5.1 Run the full network-free suite (`python -m pytest tests`) and confirm no regressions in JustETF/Amundi/BlackRock tests
-- [ ] 5.2 Live smoke test against a running API: `GET /invesco/IE00BFZXGZ54` (ETF, index holdings), `GET /invesco/IE00B579F325` (ETC, one position at 100%), an unknown ISIN → `404`, `?composition=true`, and `GET /catalog` listing `"invesco"` after the requests; verified by the actual `200`/`404` responses
+- [x] 5.2 Live smoke test against a running API: `GET /invesco/IE00BFZXGZ54` (ETF, index holdings), `GET /invesco/IE00B579F325` (ETC, one position at 100%), an unknown ISIN → `404`, `?composition=true`, and `GET /catalog` listing `"invesco"` after the requests; verified by the actual `200`/`404` responses
