@@ -1,0 +1,50 @@
+{
+  "fundData": {
+    "name": null,
+    "shareClass": {
+      "name": null,
+      "displayName": null,
+      "shortName": null,
+      "ticker": null,
+      "cusip": null,
+      "isin": null,
+      "categoryCode": null,
+      "currencyCode": null,
+      "hedgedShareclassIndicator": null,
+      "shareClassInceptionDate": null,
+      "distributionFrequency": null,
+      "fees": {
+        "totalExpenseRatio": null,
+        "ongoingCharge": null
+      }
+    },
+    "fundTypeCode": null,
+    "aum": {
+      "value": null
+    },
+    "benchmarkNames": [],
+    "domicile": null,
+    "fundCompany": {
+      "domicileCountryCode": null
+    },
+    "stringValueWrapper": {
+      "fundIndicatorValue": null
+    },
+    "replicationMethodTypeName": null,
+    "annualizedPerformanceReturns": [],
+    "cumulativePerformanceReturns": [],
+    "dailyHoldingsAll": {
+      "data": [],
+      "effectiveDate": null
+    },
+    "emeaRegionalBreakdown": {
+      "data": [],
+      "effectiveDate": null
+    },
+    "emeaSectorBreakdown": {
+      "data": [],
+      "effectiveDate": null
+    }
+  },
+  "error": null
+}

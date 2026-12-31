@@ -1,0 +1,37 @@
+{
+  "fundData": {
+    "name": "European Equity Fund",
+    "shareClass": {
+      "name": "JPM European Equity Fund - EUR (acc)",
+      "displayName": "JPM European Equity Fund - EUR (acc)",
+      "shortName": "JPM European Equity Fund",
+      "ticker": "JPEE",
+      "cusip": "LU0210532015",
+      "isin": null,
+      "categoryCode": "Mutual Fund",
+      "currencyCode": "EUR",
+      "hedgedShareclassIndicator": "N",
+      "shareClassInceptionDate": "2010-01-01",
+      "distributionFrequency": "Accumulating",
+      "fees": {
+        "totalExpenseRatio": 1.50,
+        "ongoingCharge": 1.50
+      }
+    },
+    "fundTypeCode": "FT_LUX_FUND",
+    "aum": {
+      "value": 789012345.67
+    },
+    "benchmarkNames": [
+      "MSCI Europe Index"
+    ],
+    "domicile": "Luxemburgo",
+    "fundCompany": {
+      "domicileCountryCode": "LU"
+    },
+    "stringValueWrapper": {
+      "fundIndicatorValue": "Article 6"
+    }
+  },
+  "error": null
+}
