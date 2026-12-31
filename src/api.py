@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 
 import api_service
 import blackrock_client
+import bitwiseinvestments_client
 import invesco_client
 import jpmorgan_client
 import wisdomtree_client
@@ -212,13 +213,13 @@ def root():
         "docs": "/docs",
         "openapi": "/openapi.json",
         "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan",
-                    "xtrackers", "wisdomtree"],
+                    "xtrackers", "wisdomtree", "bitwiseinvestments"],
         "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
                       "/etf/{isin}/history",
                       "/etfs/count", "/etfs/popular", "/amundi/{isin}",
                       "/blackrock/{identifier}", "/invesco/{isin}",
                       "/jpmorgan/{isin}", "/xtrackers/{isin}",
-                      "/wisdomtree/{isin}"],
+                      "/wisdomtree/{isin}", "/bitwiseinvestments/{isin}"],
     }
 
 
@@ -462,6 +463,33 @@ def get_wisdomtree(request: Request,
     return _data_response(result)
 
 
+@router.get("/bitwiseinvestments/{isin}")
+def get_bitwiseinvestments(request: Request,
+                           isin: str,
+                           crypto: str,
+                           language: Optional[str] = None,
+                           fresh: bool = False,
+                           max_age: Optional[int] = Query(None, ge=0, le=86400),
+                           composition: bool = False):
+    """
+    Return structured crypto ETC data from Bitwise Investments.
+
+    - `crypto`: required; cryptocurrency name or symbol (case-insensitive),
+      e.g. `Bitcoin`/`BTC`, `Ethereum`/`ETH`. Not cross-checked against ISIN.
+    - `language`: accepted for consistency; responses are always English
+      (`language: "en"`)
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the single position
+    """
+    # English documents only; the client returns language "en".
+    result = api_service.get_bitwiseinvestments(
+        isin, crypto, language="en", fresh=fresh,
+        max_age=max_age, include_composition=composition)
+
+    return _data_response(result)
+
+
 @router.get("/etf/{isin}/history")
 def get_history(request: Request,
                 isin: str,
@@ -552,7 +580,8 @@ def create_app() -> FastAPI:
         title="ETF Data API",
         description=(
             "Structured JSON API for JustETF, Amundi, BlackRock/iShares, "
-            "Invesco, J.P. Morgan, Xtrackers and WisdomTree ETF data, backed by a "
+            "Invesco, J.P. Morgan, Xtrackers, WisdomTree and Bitwise "
+            "Investments ETF/ETC data, backed by a "
             "PostgreSQL cache with TTL and live upstream fallbacks."
         ),
         version=VERSION,

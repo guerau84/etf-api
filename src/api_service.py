@@ -33,6 +33,7 @@ import postgres_store as db_store  # noqa: E402  (import order is intentional)
 import JustETFScraper_modern as scraper  # noqa: E402
 import amundi_client  # noqa: E402
 import blackrock_client  # noqa: E402
+import bitwiseinvestments_client  # noqa: E402
 import invesco_client  # noqa: E402
 import jpmorgan_client  # noqa: E402
 import wisdomtree_client  # noqa: E402
@@ -367,6 +368,48 @@ def _db_store_wisdomtree(data: Dict) -> None:
     except Exception:
         logger.warning("PostgreSQL store_wisdomtree_snapshot raised for %s/%s",
                        data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_bitwiseinvestments(isin: str, crypto: str,
+                                language: str) -> Optional[Dict]:
+    """Read a Bitwise Investments snapshot; return None on miss/failure."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_bitwiseinvestments_snapshot(
+            isin, crypto, language)
+    except Exception:
+        logger.warning(
+            "PostgreSQL get_bitwiseinvestments_snapshot failed for %s/%s/%s",
+            isin, crypto, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_bitwiseinvestments_snapshot returned an error "
+            "for %s/%s/%s", isin, crypto, language)
+    return None
+
+
+def _db_store_bitwiseinvestments(data: Dict) -> None:
+    """Persist a Bitwise Investments snapshot; failures are never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_bitwiseinvestments_snapshot(data) == -1:
+            holdings = data.get("holdings") or []
+            crypto = holdings[0].get("name") if holdings else "Unknown"
+            logger.warning(
+                "PostgreSQL store_bitwiseinvestments_snapshot failed for "
+                "%s/%s/%s", data.get("isin"), crypto, data.get("language"))
+    except Exception:
+        holdings = data.get("holdings") or []
+        crypto = holdings[0].get("name") if holdings else "Unknown"
+        logger.warning(
+            "PostgreSQL store_bitwiseinvestments_snapshot raised for "
+            "%s/%s/%s", data.get("isin"), crypto, data.get("language"),
+            exc_info=True)
 
 
 def close_store() -> None:
@@ -912,6 +955,74 @@ def get_wisdomtree(isin: str, language: str = "en", fresh: bool = False,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_bitwiseinvestments(isin: str, crypto: str, language: str = "en",
+                           fresh: bool = False,
+                           max_age: Optional[int] = None,
+                           include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a Bitwise Investments ETC snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, Bitwise in-memory cache, live etc_info.json call.
+    `language` is accepted for consistency but the stored/returned document is
+    always English (`en`), so cache and persistence keys stay canonical.
+    The `crypto` parameter (name or symbol) selects the coin; it is not
+    cross-checked against the ISIN.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    # Fixed English documents: `language` is accepted for API consistency but
+    # the stored/returned document is always "en", so cache keys stay canonical.
+    language = "en"
+    bitwiseinvestments_client.validate(isin)
+    canonical_crypto = bitwiseinvestments_client.normalise_crypto(crypto)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_bitwiseinvestments(isin, canonical_crypto, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    bitwiseinvestments_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="bitwiseinvestments")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = \
+                bitwiseinvestments_client.get_product_with_meta(
+                    isin, crypto, language, max_age=0 if fresh else ttl,
+                    include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_bitwiseinvestments(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            bitwiseinvestments_client.select_composition(
+                data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -970,12 +1081,14 @@ def health() -> Dict[str, Any]:
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
         "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan",
-                    "xtrackers", "wisdomtree"],
+                    "xtrackers", "wisdomtree", "bitwiseinvestments"],
         "amundi_timeout": amundi_client.timeout_seconds(),
         "blackrock_timeout": blackrock_client.timeout_seconds(),
         "invesco_timeout": invesco_client.timeout_seconds(),
         "jpmorgan_timeout": jpmorgan_client.timeout_seconds(),
         "xtrackers_timeout": xtrackers_client.timeout_seconds(),
         "wisdomtree_timeout": wisdomtree_client.timeout_seconds(),
+        "bitwiseinvestments_timeout":
+            bitwiseinvestments_client.timeout_seconds(),
         "version": API_VERSION,
     }
