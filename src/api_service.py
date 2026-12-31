@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-api_service - business logic for the JustETF, Amundi and BlackRock HTTP API.
+api_service - business logic for the JustETF, Amundi, BlackRock, Invesco,
+J.P. Morgan, Xtrackers and WisdomTree HTTP API.
 
 This module deliberately does not import FastAPI: it can be used (and tested)
 without the web framework. It implements the cache-first strategy for both
@@ -8,7 +9,8 @@ sources:
 
 1. PostgreSQL persistent snapshot (fresh within the TTL) -> instant response
 2. In-memory provider cache (fresh within the TTL)      -> no network
-3. Live JustETF scrape, Amundi or iShares request       -> store best-effort
+3. Live JustETF scrape, Amundi, iShares, Invesco, J.P. Morgan or Xtrackers
+   request                                                -> store best-effort
 
 Additional concurrency controls:
 - a per-(source, isin, language) lock to prevent cache stampedes
@@ -16,7 +18,7 @@ Additional concurrency controls:
 
 Failures are raised as typed exceptions; `api.py` maps them to HTTP status
 codes. The database is always best-effort: an outage never breaks `/etf`,
-`/amundi` or `/blackrock`.
+`/amundi`, `/blackrock`, `/invesco`, `/jpmorgan` or `/xtrackers`.
 """
 import logging
 import os
@@ -31,6 +33,11 @@ import postgres_store as db_store  # noqa: E402  (import order is intentional)
 import JustETFScraper_modern as scraper  # noqa: E402
 import amundi_client  # noqa: E402
 import blackrock_client  # noqa: E402
+import bitwiseinvestments_client  # noqa: E402
+import invesco_client  # noqa: E402
+import jpmorgan_client  # noqa: E402
+import wisdomtree_client  # noqa: E402
+import xtrackers_client  # noqa: E402
 
 logger = logging.getLogger("justetf.api")
 
@@ -233,6 +240,176 @@ def _db_store_blackrock(data: Dict) -> None:
     except Exception:
         logger.warning("PostgreSQL store_blackrock_snapshot raised for %s/%s",
                        data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_invesco(isin: str, language: str) -> Optional[Dict]:
+    """Read an Invesco snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_invesco_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_invesco_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_invesco_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_invesco(data: Dict) -> None:
+    """Persist an Invesco snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_invesco_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_invesco_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_invesco_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_jpmorgan(isin: str, language: str) -> Optional[Dict]:
+    """Read a J.P. Morgan snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_jpmorgan_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_jpmorgan_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_jpmorgan_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_jpmorgan(data: Dict) -> None:
+    """Persist a J.P. Morgan snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_jpmorgan_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_jpmorgan_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_jpmorgan_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_xtrackers(isin: str, language: str) -> Optional[Dict]:
+    """Read an Xtrackers snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_xtrackers_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_xtrackers_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_xtrackers_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_xtrackers(data: Dict) -> None:
+    """Persist an Xtrackers snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_xtrackers_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_xtrackers_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_xtrackers_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_wisdomtree(isin: str, language: str) -> Optional[Dict]:
+    """Read a WisdomTree snapshot; return None on miss/failure (best-effort)."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_wisdomtree_snapshot(isin, language)
+    except Exception:
+        logger.warning("PostgreSQL get_wisdomtree_snapshot failed for %s/%s",
+                       isin, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_wisdomtree_snapshot returned an error for %s/%s",
+            isin, language)
+    return None
+
+
+def _db_store_wisdomtree(data: Dict) -> None:
+    """Persist a WisdomTree snapshot; failures are logged, never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_wisdomtree_snapshot(data) == -1:
+            logger.warning("PostgreSQL store_wisdomtree_snapshot failed for %s/%s",
+                           data.get("isin"), data.get("language"))
+    except Exception:
+        logger.warning("PostgreSQL store_wisdomtree_snapshot raised for %s/%s",
+                       data.get("isin"), data.get("language"), exc_info=True)
+
+
+def _db_get_bitwiseinvestments(isin: str, crypto: str,
+                                language: str) -> Optional[Dict]:
+    """Read a Bitwise Investments snapshot; return None on miss/failure."""
+    if not db_store.is_configured():
+        return None
+    try:
+        snapshot = db_store.get_bitwiseinvestments_snapshot(
+            isin, crypto, language)
+    except Exception:
+        logger.warning(
+            "PostgreSQL get_bitwiseinvestments_snapshot failed for %s/%s/%s",
+            isin, crypto, language, exc_info=True)
+        return None
+    if isinstance(snapshot, dict):
+        return snapshot
+    if snapshot == -1:
+        logger.warning(
+            "PostgreSQL get_bitwiseinvestments_snapshot returned an error "
+            "for %s/%s/%s", isin, crypto, language)
+    return None
+
+
+def _db_store_bitwiseinvestments(data: Dict) -> None:
+    """Persist a Bitwise Investments snapshot; failures are never propagated."""
+    if not db_store.is_configured():
+        return
+    try:
+        if db_store.store_bitwiseinvestments_snapshot(data) == -1:
+            holdings = data.get("holdings") or []
+            crypto = holdings[0].get("name") if holdings else "Unknown"
+            logger.warning(
+                "PostgreSQL store_bitwiseinvestments_snapshot failed for "
+                "%s/%s/%s", data.get("isin"), crypto, data.get("language"))
+    except Exception:
+        holdings = data.get("holdings") or []
+        crypto = holdings[0].get("name") if holdings else "Unknown"
+        logger.warning(
+            "PostgreSQL store_bitwiseinvestments_snapshot raised for "
+            "%s/%s/%s", data.get("isin"), crypto, data.get("language"),
+            exc_info=True)
 
 
 def close_store() -> None:
@@ -529,6 +706,323 @@ def get_blackrock(identifier: str, region: Optional[str] = None,
             _iso_from_epoch(fetched_at), remaining)
 
 
+def get_invesco(isin: str, language: str = "es", fresh: bool = False,
+                max_age: Optional[int] = None,
+                include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return an Invesco ETF/ETC snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, Invesco in-memory cache, live Invesco call.
+    The account is fixed to `es_ES`; `language` is accepted for consistency
+    but the stored/returned document always uses `es`.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    # Fixed es_ES account: `language` is accepted for API consistency but the
+    # stored/returned document is always Spanish, so cache keys stay canonical.
+    language = "es"
+    invesco_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_invesco(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    invesco_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="invesco")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = invesco_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_invesco(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            invesco_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
+def get_jpmorgan(isin: str, language: str = "es", fresh: bool = False,
+                 max_age: Optional[int] = None,
+                 include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a J.P. Morgan ETF snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, J.P. Morgan in-memory cache, live J.P. Morgan
+    call. The language is resolved through the verified-locale whitelist
+    (unsupported languages fall back to `es`); the served language is used
+    for cache and persistence keys.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    language = (language or "es").lower()
+    jpmorgan_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_jpmorgan(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    jpmorgan_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="jpmorgan")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = jpmorgan_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_jpmorgan(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            jpmorgan_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
+def get_xtrackers(isin: str, language: str = "en", fresh: bool = False,
+                  max_age: Optional[int] = None,
+                  include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return an Xtrackers ETF snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, Xtrackers in-memory cache, live Xtrackers call.
+    The language is normalised to a canonical primary subtag (en, es, it, de);
+    unsupported languages raise UnsupportedLanguageError. The canonical
+    language is used for cache and persistence keys.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    language = (language or "en").lower()
+    xtrackers_client.validate(isin)
+    # Normalise/validate the language before any cache or DB access.
+    canonical_language = xtrackers_client.normalise_language(language)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_xtrackers(isin, canonical_language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    xtrackers_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, canonical_language, source="xtrackers")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = \
+                xtrackers_client.get_product_with_meta(
+                    isin, canonical_language, max_age=0 if fresh else ttl,
+                    include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_xtrackers(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            xtrackers_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
+def get_wisdomtree(isin: str, language: str = "en", fresh: bool = False,
+                   max_age: Optional[int] = None,
+                   include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a WisdomTree ETF snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, WisdomTree in-memory cache, live WisdomTree call.
+    `language` is accepted for consistency but the stored/returned document is
+    always English (`en`), so cache and persistence keys stay canonical.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    # Fixed English documents: `language` is accepted for API consistency but
+    # the stored/returned document is always "en", so cache keys stay canonical.
+    language = "en"
+    wisdomtree_client.validate(isin)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_wisdomtree(isin, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    wisdomtree_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="wisdomtree")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = wisdomtree_client.get_product_with_meta(
+                isin, language, max_age=0 if fresh else ttl,
+                include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_wisdomtree(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            wisdomtree_client.select_composition(data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
+def get_bitwiseinvestments(isin: str, crypto: str, language: str = "en",
+                           fresh: bool = False,
+                           max_age: Optional[int] = None,
+                           include_composition: bool = False) -> Dict[str, Any]:
+    """
+    Return a Bitwise Investments ETC snapshot using the cache-first strategy.
+
+    Order: PostgreSQL snapshot, Bitwise in-memory cache, live etc_info.json call.
+    `language` is accepted for consistency but the stored/returned document is
+    always English (`en`), so cache and persistence keys stay canonical.
+    The `crypto` parameter (name or symbol) selects the coin; it is not
+    cross-checked against the ISIN.
+
+    Raises the scraper's typed ETFError subclasses and ServerBusyError.
+    """
+    isin = (isin or "").strip().upper()
+    # Fixed English documents: `language` is accepted for API consistency but
+    # the stored/returned document is always "en", so cache keys stay canonical.
+    language = "en"
+    bitwiseinvestments_client.validate(isin)
+    canonical_crypto = bitwiseinvestments_client.normalise_crypto(crypto)
+
+    ttl = effective_ttl(max_age)
+
+    if not fresh:
+        snapshot = _db_get_bitwiseinvestments(isin, canonical_crypto, language)
+        if snapshot is not None:
+            age = _age_seconds(snapshot.get("scraped_at"))
+            if age is not None and age <= ttl:
+                return _result(
+                    bitwiseinvestments_client.select_composition(
+                        snapshot, include_composition),
+                    "cache", snapshot.get("scraped_at"),
+                    max(0, int(ttl - age)))
+
+    lock = _get_key_lock(isin, language, source="bitwiseinvestments")
+    with lock:
+        acquired = _scrape_semaphore.acquire(
+            timeout=SCRAPE_QUEUE_TIMEOUT_SECONDS)
+        if not acquired:
+            raise ServerBusyError("Server busy, please retry later")
+        try:
+            # Always fetch/store the full composition so later requests can
+            # expose it without another upstream call.
+            data, fetched_at, from_cache = \
+                bitwiseinvestments_client.get_product_with_meta(
+                    isin, crypto, language, max_age=0 if fresh else ttl,
+                    include_composition=True)
+        finally:
+            _scrape_semaphore.release()
+
+        if not from_cache:
+            _db_store_bitwiseinvestments(data)
+
+        age = max(0.0, time.time() - float(fetched_at))
+        if fresh:
+            remaining = 0
+        elif from_cache:
+            remaining = max(0, int(ttl - age))
+        else:
+            remaining = ttl
+        return _result(
+            bitwiseinvestments_client.select_composition(
+                data, include_composition),
+            "cache" if from_cache else "scrape",
+            _iso_from_epoch(fetched_at), remaining)
+
+
 def get_history(isin: str, language: Optional[str] = None) -> List[Dict]:
     """
     Return the stored scrape history for an ISIN.
@@ -586,8 +1080,15 @@ def health() -> Dict[str, Any]:
         "database_configured": db_store.is_configured(),
         "database": "postgres",
         "cache_ttl": CACHE_TTL_SECONDS,
-        "sources": ["justetf", "amundi", "blackrock"],
+        "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan",
+                    "xtrackers", "wisdomtree", "bitwiseinvestments"],
         "amundi_timeout": amundi_client.timeout_seconds(),
         "blackrock_timeout": blackrock_client.timeout_seconds(),
+        "invesco_timeout": invesco_client.timeout_seconds(),
+        "jpmorgan_timeout": jpmorgan_client.timeout_seconds(),
+        "xtrackers_timeout": xtrackers_client.timeout_seconds(),
+        "wisdomtree_timeout": wisdomtree_client.timeout_seconds(),
+        "bitwiseinvestments_timeout":
+            bitwiseinvestments_client.timeout_seconds(),
         "version": API_VERSION,
     }

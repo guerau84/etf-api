@@ -18,6 +18,11 @@ There are two versions of the software: one in Italian and one in English. Only 
 - Public JSON **HTTP API** (FastAPI) with caching, CORS and rate limiting
 - Additional Amundi ETF provider exposed at `GET /amundi/{isin}`
 - BlackRock/iShares ETF provider exposed at `GET /blackrock/{identifier}` (ISIN or ticker, US and EMEA)
+- Invesco ETF/ETC provider exposed at `GET /invesco/{isin}` (ES account, ETFs and physical ETCs)
+- J.P. Morgan ETF provider exposed at `GET /jpmorgan/{isin}` (UCITS ETFs, multiple verified locales)
+- Xtrackers (DWS) ETF provider exposed at `GET /xtrackers/{isin}` (constituent .xlsx downloads, multiple locales)
+- WisdomTree ETF provider exposed at `GET /wisdomtree/{isin}` (closed 14-ISIN catalog, calendar-year performance, best-effort holdings)
+- Bitwise Investments crypto ETC provider exposed at `GET /bitwiseinvestments/{isin}?crypto=...` (single-coin ETCs, etc_info.json performance)
 
 ## Issues
 - Unfortunately, it's not possible to determine if an ISIN exists or not. If the ISIN does not exist, the program will encounter a general error.
@@ -109,6 +114,16 @@ postgres_store.store_amundi_snapshot(data)    # upsert one normalized Amundi doc
 postgres_store.get_amundi_snapshot("LU1681043599", "en")  # read it back
 postgres_store.store_blackrock_snapshot(data)  # upsert one normalized BlackRock document
 postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en")  # read it back
+postgres_store.store_invesco_snapshot(data)    # upsert one normalized Invesco document
+postgres_store.get_invesco_snapshot("IE00BFZXGZ54", "es")  # read it back
+postgres_store.store_jpmorgan_snapshot(data)   # upsert one normalized J.P. Morgan document
+postgres_store.get_jpmorgan_snapshot("IE00BJRCLL96", "es")  # read it back
+postgres_store.store_xtrackers_snapshot(data)  # upsert one normalized Xtrackers document
+postgres_store.get_xtrackers_snapshot("LU0274208692", "en")  # read it back
+postgres_store.store_wisdomtree_snapshot(data)  # upsert one normalized WisdomTree document
+postgres_store.get_wisdomtree_snapshot("IE00BZ56RN96", "en")  # read it back
+postgres_store.store_bitwiseinvestments_snapshot(data)  # upsert one normalized Bitwise document
+postgres_store.get_bitwiseinvestments_snapshot("DE000A27Z304", "Bitcoin", "en")  # read it back
 postgres_store.history("IE00B4L5Y983")         # all stored scrapes (trend analysis)
 postgres_store.close_pool()             # close the pool on shutdown
 ```
@@ -133,6 +148,11 @@ at the store boundary, so the JSON response shape does not change.
 | `scrape_history` | one row per scrape | `id` (uuid4 hex) |
 | `amundi_snapshots` | one normalized Amundi document per ISIN+language | `(isin, language)` |
 | `blackrock_snapshots` | one normalized BlackRock/iShares document per ISIN+language | `(isin, language)` |
+| `invesco_snapshots` | one normalized Invesco document per ISIN+language | `(isin, language)` |
+| `jpmorgan_snapshots` | one normalized J.P. Morgan document per ISIN+language | `(isin, language)` |
+| `xtrackers_snapshots` | one normalized Xtrackers document per ISIN+language | `(isin, language)` |
+| `wisdomtree_snapshots` | one normalized WisdomTree document per ISIN+language | `(isin, language)` |
+| `bitwiseinvestments_snapshots` | one normalized Bitwise Investments document per ISIN+crypto+language | `(isin, crypto, language)` |
 
 
 ## HTTP API (FastAPI)
@@ -157,7 +177,7 @@ uvicorn api:app --app-dir src --reload
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | Service info + link to `/docs` |
-| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, version}` |
+| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, invesco_timeout, jpmorgan_timeout, xtrackers_timeout, wisdomtree_timeout, bitwiseinvestments_timeout, version}` |
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
@@ -166,6 +186,11 @@ uvicorn api:app --app-dir src --reload
 | GET | `/catalog` | Deduplicated catalog of stored ETFs (`{count, etfs}`, optional `q` filter) |
 | GET | `/amundi/{isin}` | Structured ETF data from Amundi |
 | GET | `/blackrock/{identifier}` | Structured ETF data from BlackRock/iShares (ISIN or ticker) |
+| GET | `/invesco/{isin}` | Structured ETF/ETC data from Invesco |
+| GET | `/jpmorgan/{isin}` | Structured ETF data from J.P. Morgan Asset Management |
+| GET | `/xtrackers/{isin}` | Structured ETF constituent data from Xtrackers (DWS) |
+| GET | `/wisdomtree/{isin}` | Structured ETF data from WisdomTree (closed catalog) |
+| GET | `/bitwiseinvestments/{isin}` | Structured crypto ETC data from Bitwise Investments (`crypto` required) |
 
 `/etf/{isin}` query parameters:
 
@@ -387,10 +412,315 @@ endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
 `blackrock_snapshots`, per-key locking (`("blackrock", isin, language)`) and
 shared upstream concurrency budget as the other providers.
 
+### Invesco endpoint
+
+`GET /invesco/{isin}` retrieves ETF and physical ETC data directly from
+Invesco's internal JSON API (`dng-api.invesco.com`, the `es_ES` account). It
+is independent from `/etf/{isin}`, `/amundi/{isin}` and
+`/blackrock/{identifier}`; a failure on one source never affects the others.
+The `{isin}` must be a 12-character ISIN.
+
+**Product routing by share-class type**
+
+The endpoint first resolves the share-class root document, then routes on
+`account.productType`:
+
+- **ETF** → holdings come from the index holdings endpoint
+  (`holdings/index`). Weights are percentages exactly as published by
+  Invesco (no rescaling), rounded to two decimals. Security names have HTML
+  entities decoded.
+- **ETC** (e.g. Invesco Physical Gold ETC) → holdings come from the weighted
+  fund holdings with the benchmark-composition breakdown
+  (`weightedHoldings/fund?breakdown=benchmarkComposition&productCode=ETC&replicationMethod=Physical&assetType=Commodity`).
+  Each entry maps to a position with `name` and `weight_pct`; `isin`, `cusip`,
+  `sector`, `country` and `currency` are `null`.
+- **Unknown ISIN** → Invesco answers `200 {}` on every endpoint; the API
+  maps this to `404` without fetching holdings.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Accepted for consistency; responses are always Spanish (`language: "es"`) because only the `es_ES` account is used |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full Invesco position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/invesco/IE00BFZXGZ54" | jq
+curl -s "http://localhost:8000/invesco/IE00B579F325" | jq
+curl -s "http://localhost:8000/invesco/IE00BFZXGZ54?composition=true" | jq
+curl -s -i "http://localhost:8000/invesco/IE00BFZXGZ54?fresh=true"
+```
+
+The response contains `isin`, `product_id` (the ISIN), `name`, `ticker`,
+`url` (`null` in v1), `language` (`es`), `as_of_date`, `characteristics`,
+`num_holdings`, `top_10_weight_pct`, `holdings` (top ten), `countries` and
+`sectors` (top five, best-effort), `performance` (`{}` in v1), `composition`
+and `scraped_at`.
+
+`characteristics` includes `ter` (parsed from the fund management charge
+percent string, e.g. `"0.3%"` → `0.3`), `aum` (`null` — Invesco does not
+supply it on this plane), `benchmark`, `replication_method`,
+`distribution_frequency`, `currency`, `currency_hedged`, `domicile`,
+`inception_date`, `asset_class`, `management_style`, `investment_region`,
+`fund_focus`, `product_type` and `sfdr_classification`; missing values are
+`null`.
+
+**Best-effort sector/country breakdowns.** For ETFs, `countries` and
+`sectors` come from the `weightedHoldings/fund` breakdown calls
+(`breakdown=country` / `breakdown=sector`) using the full invesco.com/es
+query template. Names are humanized from Invesco's joined camelCase forms
+(e.g. `UnitedStates` → `United States`, `Cashand/orDerivatives` →
+`Cash and/or Derivatives`); negative values are kept as published. Any
+failure (HTTP error, timeout, empty document) yields an empty list for that
+field only — the endpoint still responds `200`. ETCs always return empty
+`countries` and `sectors` without calling the breakdown endpoints.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`invesco_snapshots`, per-key locking (`("invesco", isin, "es")`) and shared
+upstream concurrency budget as the other providers.
+
+### J.P. Morgan endpoint
+
+`GET /jpmorgan/{isin}` retrieves UCITS ETF data directly from J.P. Morgan
+Asset Management's internal JSON API (`FundsMarketingHandler/product-data`).
+It is independent from `/etf/{isin}`, `/amundi/{isin}`,
+`/blackrock/{identifier}` and `/invesco/{isin}`; a failure on one source
+never affects the others. The `{isin}` must be a 12-character ISIN.
+
+**Single-GET provenance.** One upstream GET per cache miss returns the whole
+document: identity, characteristics, full holdings list, sector/regional
+breakdowns and performance. Holdings weights are percentages exactly as
+published by J.P. Morgan (no rescaling), rounded to two decimals. The
+`holdings` field contains the top ten positions; `composition=true` exposes
+the full list.
+
+**ETF-only scope.** Products whose `fundTypeCode` is not `N_ETF` (e.g. J.P.
+Morgan Luxembourg mutual funds) are treated as not found (`404`). An empty
+upstream document (`{"fundData":null}` or an all-null template) also maps to
+`404`. Accepted limitation: some unknown/non-J.P.-Morgan ISINs make the
+upstream answer HTTP 500 with an HTML error page, indistinguishable from a
+real upstream failure, so they surface as `502`.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Verified locales: `es`, `en`, `de`, `fr`, `it`, `pt`; falls back to `Accept-Language`, then `es`. Unsupported languages are served as `es` |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full J.P. Morgan position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/jpmorgan/IE00BJRCLL96" | jq
+curl -s "http://localhost:8000/jpmorgan/IE00BF59RW70" | jq
+curl -s "http://localhost:8000/jpmorgan/IE00BJRCLL96?language=en" | jq
+curl -s "http://localhost:8000/jpmorgan/IE00BJRCLL96?composition=true" | jq
+curl -s -i "http://localhost:8000/jpmorgan/IE00BJRCLL96?fresh=true"
+```
+
+The response contains `isin`, `product_id` (the ISIN), `name`, `ticker`,
+`url` (`null` in v1), `language` (the served language), `as_of_date`,
+`characteristics`, `num_holdings`, `top_10_weight_pct`, `holdings` (top
+ten), `countries` and `sectors` (top five, `Total` rows excluded),
+`performance` (`nav_annualized_pct` for 1/3/5/10y plus `ytd_pct`, BlackRock
+shape), `composition` and `scraped_at`.
+
+`characteristics` includes `ter` (from `fees.totalExpenseRatio` with
+`ongoingCharge` fallback), `aum`, `benchmark`, `replication_method`,
+`distribution_frequency`, `currency`, `currency_hedged`, `domicile`,
+`inception_date`, `asset_class`, `management_style`, `investment_region`,
+`fund_focus`, `product_type` and `sfdr_classification`; missing values are
+`null`.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`jpmorgan_snapshots`, per-key locking (`("jpmorgan", isin, language)`) and
+shared upstream concurrency budget as the other providers.
+
+### Xtrackers endpoint
+
+`GET /xtrackers/{isin}` retrieves constituent (holdings) data directly from
+Xtrackers (DWS). It is independent from `/etf/{isin}`, `/amundi/{isin}`,
+`/blackrock/{identifier}`, `/invesco/{isin}` and `/jpmorgan/{isin}`; a failure
+on one source never affects the others. The `{isin}` must be a 12-character
+ISIN.
+
+Xtrackers publishes its constituent list as an `.xlsx` download per ISIN at
+`etf.deutsche-am.com/etfdata/export/{locale}/excel/product/constituent/{isin}`.
+The API downloads the workbook, parses it with pandas (openpyxl engine) and
+normalises the positions into the stable API shape. The workbook carries no
+fund name, ticker, TER, AUM or performance, so `name`, `ticker` and `url` are
+`null` and `characteristics`/`performance` are `{}` in v1.
+
+**Locale mapping.** The `language` parameter maps by primary subtag to an
+export locale: `en` → `GBR/ENG`, `es` → `ESP/SPA`, `it` → `ITA/ITA`, `de` →
+`DEU/DEU`. Only the country/industry/security-type labels change per locale.
+Without an explicit language, the first supported `Accept-Language` tag is
+used, falling back to `en`; an explicitly requested unsupported language
+returns `400`.
+
+**Error mapping.** Xtrackers answers unknown or non-Xtrackers ISINs with an
+HTML error page (HTTP 500), not an `.xlsx`; the API detects the non-workbook
+body and maps it to `404`. A malformed workbook maps to `502` and timeouts to
+`504`.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Verified locales: `en`, `es`, `it`, `de`; falls back to `Accept-Language`, then `en`. Explicit unsupported language returns `400` |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full Xtrackers position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/xtrackers/LU0274208692" | jq
+curl -s "http://localhost:8000/xtrackers/LU0274208692?language=es" | jq
+curl -s "http://localhost:8000/xtrackers/LU0274208692?composition=true" | jq
+curl -s -i "http://localhost:8000/xtrackers/LU0274208692?fresh=true"
+```
+
+The response contains `isin`, `product_id` (the ISIN), `name` (`null` in v1),
+`ticker` (`null`), `url` (`null`), `language` (the canonical language),
+`as_of_date` (from the workbook sheet name), `characteristics` (`{}` in v1),
+`num_holdings`, `top_10_weight_pct`, `holdings` (top ten), `countries` and
+`sectors` (top five), `performance` (`{}` in v1), `composition` and
+`scraped_at`.
+
+Holdings positions carry `name`, `isin`, `weight_pct`, `sector`, `country` and
+`currency`. Composition positions additionally include `exchange`, `rating`,
+`primary_listing` and `security_type`. Weights are converted from fractions
+to percentages (×100, rounded to two decimals) and sorted descending.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`xtrackers_snapshots`, per-key locking (`("xtrackers", isin, language)`) and
+shared upstream concurrency budget as the other providers.
+
+### WisdomTree endpoint
+
+`GET /wisdomtree/{isin}` retrieves ETF data directly from WisdomTree. It is
+independent from `/etf/{isin}`, `/amundi/{isin}`, `/blackrock/{identifier}`,
+`/invesco/{isin}`, `/jpmorgan/{isin}` and `/xtrackers/{isin}`; a failure on
+one source never affects the others. The `{isin}` must be a 12-character ISIN.
+
+**Closed curated catalog.** The endpoint serves only the 14 ISINs in its
+curated catalog, which maps each ISIN to the numeric WisdomTree fund id
+required by the holdings endpoint. A well-formed ISIN outside the catalog
+returns `404` without any upstream call, even if WisdomTree knows the product.
+
+**Calendar-year performance.** Performance comes from
+`dataspanapi.wisdomtree.com/funddetails/calendar_year_performance/?isin={isin}`.
+Yearly rows are mapped into `performance.calendar_year_pct` (from `product`)
+and `performance.benchmark_calendar_year_pct` (from `idxBmk`), keyed by the
+four-digit year. Values are fractions multiplied by 100 and rounded to two
+decimals. The latest row supplies `name`, `ticker` (exactly as published,
+including exchange suffix) and `characteristics.benchmark`. An upstream `404`
+or empty list yields `performance: {}` — two catalog funds launched in 2025
+have no completed calendar year upstream yet and serve as identity shells
+with `name`/`ticker` set to `null`.
+
+**Best-effort holdings.** Holdings come from
+`www.wisdomtree.com/api/fund-holdings/{id}` using the mapped numeric fund id.
+This endpoint sits behind a Cloudflare bot challenge that blocks plain
+server-side requests; any failure (Cloudflare `403`, HTTP error, timeout,
+malformed payload) yields empty `holdings`/`composition` and `null` counters
+without failing the request. When holdings are reachable, positions are
+sorted by weight descending with `weight_pct` converted from fractions
+(×100, rounded to two decimals). The payload supplies `securityName`,
+`securityTicker`, `sectorName`/`descriptorA`, `figi` (not ISIN) and `dt`;
+`country` and `currency` are `null`.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Accepted for consistency; responses are always English (`language: "en"`) |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full WisdomTree position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/wisdomtree/IE00BZ56RN96" | jq
+curl -s "http://localhost:8000/wisdomtree/IE00BZ56RN96?composition=true" | jq
+curl -s -i "http://localhost:8000/wisdomtree/IE00BZ56RN96?fresh=true"
+```
+
+The response contains `isin`, `product_id` (the numeric fund id as a string),
+`name`, `ticker`, `url` (`null`), `language` (`en`), `as_of_date`,
+`characteristics`, `num_holdings`, `top_10_weight_pct`, `holdings` (top ten),
+`countries` (always `[]` in v1), `sectors` (always `[]` in v1), `performance`,
+`composition` and `scraped_at`.
+
+`characteristics` includes `ter`, `aum`, `benchmark`, `replication_method`,
+`distribution_frequency`, `currency`, `currency_hedged`, `domicile`,
+`inception_date`, `asset_class`, `management_style`, `investment_region`,
+`fund_focus`, `product_type` and `sfdr_classification`; only `benchmark` is
+populated (from the latest performance row), every other value is `null` in
+v1.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`wisdomtree_snapshots`, per-key locking (`("wisdomtree", isin, "en")`) and
+shared upstream concurrency budget as the other providers.
+
+### Bitwise Investments endpoint
+
+`GET /bitwiseinvestments/{isin}` retrieves crypto ETC/ETP data directly from
+Bitwise Europe. It is independent from `/etf/{isin}`, `/amundi/{isin}`,
+`/blackrock/{identifier}`, `/invesco/{isin}`, `/jpmorgan/{isin}`,
+`/xtrackers/{isin}` and `/wisdomtree/{isin}`; a failure on one source never
+affects the others. The `{isin}` must be a 12-character ISIN.
+
+**Single-coin ETCs.** Bitwise publishes a single static JSON document at
+`https://bitwiseinvestments.eu/etc_info.json` keyed by cryptocurrency name
+(Bitcoin, Ethereum, ...). Each coin entry carries `td-performance-1m/3m/1y/2y`
+and `td-low-*`/`td-high-*` ranges as locale-formatted strings. The API maps
+one coin to a single-element composition: `holdings` contains exactly one
+position at 100%, `num_holdings` is 1, `top_10_weight_pct` is 100.0, and
+`countries`/`sectors` are empty.
+
+**Caller-supplied `crypto`.** The `crypto` query parameter is **required** and
+accepts the cryptocurrency name or symbol case-insensitively (e.g.
+`Bitcoin`/`BTC`, `Ethereum`/`ETH`, `Polygon`/`MATIC`/`POL`). It is **not**
+cross-checked against the ISIN — the caller is responsible for passing a
+matching pair. A missing, empty or unknown `crypto` returns `400`.
+
+**Performance provenance.** `performance` maps the coin's
+`td-performance-1m/3m/1y/2y` values (decimal comma or point, `%` stripped) to
+`1m`, `3m`, `1y`, `2y` percentages, omitting missing values. `as_of_date`
+exposes the upstream file's `dateiso` date so clients can see how old the
+figures are — the upstream file is frozen and may not reflect current
+performance. The `td-low-*`/`td-high-*` ranges are not exposed.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `crypto` | **Required.** Cryptocurrency name or symbol (case-insensitive): Bitcoin/BTC, Ethereum/ETH, Litecoin/LTC, Polkadot/DOT, Cardano/ADA, Solana/SOL, Stellar/XLM, Tezos/XTZ, Uniswap/UNI, Polygon/MATIC/POL, Cosmos/ATOM, Avalanche/AVAX, XRP/XRP |
+| `language` | Accepted for consistency; responses are always English (`language: "en"`) |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the single position; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/bitwiseinvestments/DE000A27Z304?crypto=BTC" | jq
+curl -s "http://localhost:8000/bitwiseinvestments/DE000A27Z304?crypto=Bitcoin" | jq
+curl -s "http://localhost:8000/bitwiseinvestments/DE000A27Z304?crypto=ETH&composition=true" | jq
+curl -s -i "http://localhost:8000/bitwiseinvestments/DE000A27Z304?crypto=SOL&fresh=true"
+```
+
+The response contains `isin`, `product_id` (the ISIN), `name` (`null`),
+`ticker` (`null`), `url` (`null`), `language` (`en`), `as_of_date` (from the
+upstream `dateiso`), `characteristics` (`underlying` and `product_type` set,
+the rest `null`), `num_holdings` (1), `top_10_weight_pct` (100.0), `holdings`
+(single position at 100%), `countries` (`[]`), `sectors` (`[]`), `performance`
+(`1m`/`3m`/`1y`/`2y` from `td-performance-*`), `composition` and `scraped_at`.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`bitwiseinvestments_snapshots` (keyed by `(isin, crypto, language)`), per-key
+locking (`("bitwiseinvestments", isin, "en")`) and shared upstream concurrency
+budget as the other providers.
+
 ### Catalog endpoint
 
 `GET /catalog` lists every ETF already stored in PostgreSQL across the JustETF,
-Amundi and BlackRock snapshot tables. It is served only from the database and
+Amundi, BlackRock, Invesco, J.P. Morgan, Xtrackers, WisdomTree and Bitwise
+Investments snapshot tables. It is served only from the database and
 never calls an upstream source, so it is the discovery endpoint for the cached
 catalog. Items are deduplicated by ISIN (one item per ISIN even when several
 sources or languages store it) and ordered by ISIN:
@@ -422,12 +752,18 @@ An empty catalog is `200` with `count: 0`; a missing or unreachable database is
 1. **PostgreSQL snapshot** — if `scraped_at` is within `ETF_API_CACHE_TTL` it is
    served instantly (`X-Data-Source: cache`). JustETF snapshots live in `etfs`;
    Amundi snapshots live in `amundi_snapshots`; BlackRock snapshots live in
-   `blackrock_snapshots`.
+   `blackrock_snapshots`; Invesco snapshots live in `invesco_snapshots`;
+   J.P. Morgan snapshots live in `jpmorgan_snapshots`; Xtrackers snapshots
+   live in `xtrackers_snapshots`; WisdomTree snapshots live in
+   `wisdomtree_snapshots`; Bitwise Investments snapshots live in
+   `bitwiseinvestments_snapshots`.
 2. **In-memory cache** — parsed pages/documents are kept per process and per
    source with the same TTL.
 3. **Live fetch** — only when both caches are stale; the result is stored in
    PostgreSQL best-effort. A database outage never breaks `/etf/{isin}`,
-   `/amundi/{isin}` or `/blackrock/{identifier}`.
+   `/amundi/{isin}`, `/blackrock/{identifier}`, `/invesco/{isin}`,
+   `/jpmorgan/{isin}`, `/xtrackers/{isin}`, `/wisdomtree/{isin}` or
+   `/bitwiseinvestments/{isin}`.
 
 Simultaneous requests for the same `(source, isin, language)` are serialized to
 avoid cache stampedes, and at most `ETF_API_SCRAPE_CONCURRENCY` upstream requests
@@ -436,9 +772,9 @@ run at once. If the queue is saturated the API returns `503` with `Retry-After`.
 ### Status codes
 | Case | HTTP |
 |------|------|
-| Invalid ISIN/ticker format, unsupported language, or ambiguous ticker without `region` | `400` |
-| ISIN/ticker not found on JustETF, Amundi or BlackRock/iShares | `404` |
-| JustETF, Amundi or iShares timeout | `504` |
+| Invalid ISIN/ticker format, unsupported language, ambiguous ticker without `region`, or missing/unknown `crypto` | `400` |
+| ISIN/ticker not found on JustETF, Amundi, BlackRock/iShares, Invesco, J.P. Morgan, Xtrackers, WisdomTree or Bitwise Investments | `404` |
+| JustETF, Amundi, iShares, Invesco, J.P. Morgan, Xtrackers, WisdomTree or Bitwise Investments timeout | `504` |
 | Other upstream failure (403/5xx/network/malformed) | `502` |
 | Database unavailable on `/etf/{isin}/history` or `/catalog` | `503` |
 | Upstream queue saturated | `503` + `Retry-After` |
@@ -463,6 +799,16 @@ the real environment:
 | `BLACKROCK_API_TIMEOUT` | `30` | BlackRock/iShares request timeout in seconds |
 | `BLACKROCK_CATALOG_TTL` | `21600` | In-memory US/EMEA catalog cache TTL in seconds (6 hours) |
 | `BLACKROCK_CA_BUNDLE` | — | Custom CA bundle for iShares TLS (certifi is the default) |
+| `INVESCO_API_TIMEOUT` | `30` | Invesco request timeout in seconds |
+| `INVESCO_CA_BUNDLE` | — | Custom CA bundle for Invesco TLS (certifi is the default) |
+| `JPMORGAN_API_TIMEOUT` | `30` | J.P. Morgan request timeout in seconds |
+| `JPMORGAN_CA_BUNDLE` | — | Custom CA bundle for J.P. Morgan TLS (certifi is the default) |
+| `XTRACKERS_API_TIMEOUT` | `30` | Xtrackers request timeout in seconds |
+| `XTRACKERS_CA_BUNDLE` | — | Custom CA bundle for Xtrackers TLS (certifi is the default) |
+| `WISDOMTREE_API_TIMEOUT` | `30` | WisdomTree request timeout in seconds |
+| `WISDOMTREE_CA_BUNDLE` | — | Custom CA bundle for WisdomTree TLS (certifi is the default) |
+| `BITWISEINVESTMENTS_API_TIMEOUT` | `30` | Bitwise Investments request timeout in seconds |
+| `BITWISEINVESTMENTS_CA_BUNDLE` | — | Custom CA bundle for Bitwise Investments TLS (certifi is the default) |
 | `DATABASE_URL` | — | Aiven Service URI (or `PGHOST`/`PG*` fallback) |
 | `DB_POOL_MIN` | `1` | Minimum pooled PostgreSQL connections |
 | `DB_POOL_MAX` | `5` | Maximum pooled PostgreSQL connections |
@@ -531,8 +877,12 @@ curl -s http://localhost:8000/
 pip install -r requirements-dev.txt
 python -m pytest tests
 ```
-The tests are network-free: the scraper, Amundi and BlackRock clients and the
-PostgreSQL store are mocked (with trimmed iShares catalog/holdings fixtures).
+The tests are network-free: the scraper, Amundi, BlackRock, Invesco,
+J.P. Morgan, Xtrackers, WisdomTree and Bitwise Investments clients and the
+PostgreSQL store are mocked (with trimmed iShares catalog/holdings fixtures,
+Invesco share-class/holdings fixtures, J.P. Morgan product-data fixtures,
+Xtrackers openpyxl-generated workbooks, WisdomTree performance/holdings
+fixtures and a Bitwise `etc_info.json` fixture).
 Set `POSTGRES_TEST_DATABASE_URL` to also run the opt-in integration test
 against a real database.
 

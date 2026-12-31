@@ -1,0 +1,27 @@
+{
+  "effectiveDate": "2026-12-31",
+  "shareClassCurrency": "USD",
+  "shareClassFullName": "Invesco Physical Gold ETC",
+  "shareClassInceptionDate": "2008-01-01",
+  "replicationMethod": "Physical",
+  "hedgedIndicator": false,
+  "distributionFrequency": "Accumulating",
+  "account": {
+    "accountName": "Invesco Physical Gold ETC",
+    "currency": "USD",
+    "domicileCountry": "IE",
+    "productType": "ETC",
+    "sfdrClassification": ["article6"]
+  },
+  "investmentStrategy": {
+    "assetType": "Physically Backed Commodity",
+    "managementStyle": "PASSIVE"
+  },
+  "aliases": {
+    "isin": "IE00B579F325",
+    "ticker": "SGLD"
+  },
+  "shareclassCharges": {
+    "fundManagementCharge": "0.12%"
+  }
+}

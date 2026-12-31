@@ -1,0 +1,22 @@
+{
+  "isin": "IE00BFZXGZ54",
+  "effectiveDate": "2026-12-30",
+  "holdingWeights": [
+    {
+      "name": "UnitedStates",
+      "value": 97.47
+    },
+    {
+      "name": "Canada",
+      "value": 1.11
+    },
+    {
+      "name": "Netherlands",
+      "value": 0.96
+    },
+    {
+      "name": "Cashand/orDerivatives",
+      "value": -0.34
+    }
+  ]
+}

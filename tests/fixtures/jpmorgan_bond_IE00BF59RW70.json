@@ -1,0 +1,97 @@
+{
+  "fundData": {
+    "name": "Global Aggregate Bond",
+    "shareClass": {
+      "name": "JPM Global Aggregate Bond UCITS ETF - EUR (dist)",
+      "displayName": "JPM Global Aggregate Bond UCITS ETF - EUR (dist)",
+      "shortName": "JPM Global Aggregate Bond UCITS ETF",
+      "ticker": "JR15",
+      "cusip": "IE00BF59RW70",
+      "isin": null,
+      "categoryCode": "ETF",
+      "currencyCode": "EUR",
+      "hedgedShareclassIndicator": "Y",
+      "shareClassInceptionDate": "2020-06-15",
+      "distributionFrequency": "Distributing",
+      "fees": {
+        "totalExpenseRatio": 0.10,
+        "ongoingCharge": 0.10
+      }
+    },
+    "fundTypeCode": "N_ETF",
+    "aum": {
+      "value": 456789012.34
+    },
+    "benchmarkNames": [
+      "Bloomberg Global Aggregate Bond Index"
+    ],
+    "domicile": "Irlanda",
+    "fundCompany": {
+      "domicileCountryCode": "IE"
+    },
+    "stringValueWrapper": {
+      "fundIndicatorValue": "Article 8"
+    },
+    "replicationMethodTypeName": null,
+    "annualizedPerformanceReturns": [
+      {
+        "name": "JPM Global Aggregate Bond UCITS ETF - EUR (dist)",
+        "oneYear": 0.032100,
+        "threeYears": 0.015600,
+        "fiveYears": 0.008900,
+        "tenYears": null
+      }
+    ],
+    "cumulativePerformanceReturns": [
+      {
+        "name": "JPM Global Aggregate Bond UCITS ETF - EUR (dist)",
+        "ytd": 0.018750
+      }
+    ],
+    "dailyHoldingsAll": {
+      "data": [
+        {
+          "securityDescription": "US TREASURY NOTE",
+          "securityIsin": "US912828Z223",
+          "securityCusip": null,
+          "marketValuePercent": 4.5200,
+          "country": "United States",
+          "currencyCode": "USD"
+        },
+        {
+          "securityDescription": "GERMAN TREASURY BOND",
+          "securityIsin": "DE0001102424",
+          "securityCusip": null,
+          "marketValuePercent": 3.8900,
+          "country": "Germany",
+          "currencyCode": "EUR"
+        },
+        {
+          "securityDescription": "JAPAN GOVERNMENT BOND",
+          "securityIsin": "JP900004A5C9",
+          "securityCusip": null,
+          "marketValuePercent": 2.7600,
+          "country": "Japan",
+          "currencyCode": "JPY"
+        }
+      ],
+      "effectiveDate": "2026-12-30"
+    },
+    "emeaRegionalBreakdown": {
+      "data": [
+        {"name": "United States", "value": 45.2},
+        {"name": "Germany", "value": 12.8},
+        {"name": "Japan", "value": 8.9},
+        {"name": "France", "value": 6.3},
+        {"name": "United Kingdom", "value": 4.1},
+        {"name": "Total", "value": 100.0}
+      ],
+      "effectiveDate": "2026-11-30"
+    },
+    "emeaSectorBreakdown": {
+      "data": [],
+      "effectiveDate": "2026-11-30"
+    }
+  },
+  "error": null
+}

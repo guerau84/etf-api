@@ -18,6 +18,11 @@ from fastapi.responses import JSONResponse
 
 import api_service
 import blackrock_client
+import bitwiseinvestments_client
+import invesco_client
+import jpmorgan_client
+import wisdomtree_client
+import xtrackers_client
 import JustETFScraper_modern as scraper
 from rate_limit import RateLimitMiddleware
 
@@ -65,6 +70,76 @@ def _resolve_any_language(language: Optional[str],
         for _, _, tag in sorted(candidates):
             primary = tag.split("-")[0]
             if primary:
+                return primary
+    return "en"
+
+
+def _resolve_jpmorgan_language(language: Optional[str],
+                                accept_language: Optional[str]) -> str:
+    """
+    Resolve the J.P. Morgan language.
+
+    Explicit `?language=` wins. Otherwise the highest-quality Accept-Language
+    tag is used (primary subtag only), falling back to "es" (the supplied
+    plane). The client normalises through the verified-locale whitelist;
+    unsupported languages are served as "es".
+    """
+    if language:
+        return language.lower()
+    if accept_language:
+        candidates = []
+        for index, part in enumerate(accept_language.split(",")):
+            pieces = part.split(";")
+            tag = pieces[0].strip().lower()
+            if not tag or tag == "*":
+                continue
+            quality = 1.0
+            for piece in pieces[1:]:
+                piece = piece.strip()
+                if piece.startswith("q="):
+                    try:
+                        quality = float(piece[2:])
+                    except ValueError:
+                        quality = 0.0
+            candidates.append((-quality, index, tag))
+        for _, _, tag in sorted(candidates):
+            primary = tag.split("-")[0]
+            if primary:
+                return primary
+    return "es"
+
+
+def _resolve_xtrackers_language(language: Optional[str],
+                                 accept_language: Optional[str]) -> str:
+    """
+    Resolve the Xtrackers language.
+
+    Explicit `?language=` wins and is validated by the client (unsupported
+    languages raise UnsupportedLanguageError → 400). Otherwise the first
+    supported Accept-Language tag is used, falling back to "en".
+    """
+    supported = xtrackers_client.SUPPORTED_LANGUAGES
+    if language:
+        return language.lower()
+    if accept_language:
+        candidates = []
+        for index, part in enumerate(accept_language.split(",")):
+            pieces = part.split(";")
+            tag = pieces[0].strip().lower()
+            if not tag or tag == "*":
+                continue
+            quality = 1.0
+            for piece in pieces[1:]:
+                piece = piece.strip()
+                if piece.startswith("q="):
+                    try:
+                        quality = float(piece[2:])
+                    except ValueError:
+                        quality = 0.0
+            candidates.append((-quality, index, tag))
+        for _, _, tag in sorted(candidates):
+            primary = tag.split("-")[0]
+            if primary in supported:
                 return primary
     return "en"
 
@@ -137,11 +212,14 @@ def root():
         "version": VERSION,
         "docs": "/docs",
         "openapi": "/openapi.json",
-        "sources": ["justetf", "amundi", "blackrock"],
+        "sources": ["justetf", "amundi", "blackrock", "invesco", "jpmorgan",
+                    "xtrackers", "wisdomtree", "bitwiseinvestments"],
         "endpoints": ["/health", "/languages", "/catalog", "/etf/{isin}",
                       "/etf/{isin}/history",
                       "/etfs/count", "/etfs/popular", "/amundi/{isin}",
-                      "/blackrock/{identifier}"],
+                      "/blackrock/{identifier}", "/invesco/{isin}",
+                      "/jpmorgan/{isin}", "/xtrackers/{isin}",
+                      "/wisdomtree/{isin}", "/bitwiseinvestments/{isin}"],
     }
 
 
@@ -286,6 +364,132 @@ def get_blackrock(request: Request,
     return response
 
 
+@router.get("/invesco/{isin}")
+def get_invesco(request: Request,
+                isin: str,
+                language: Optional[str] = None,
+                fresh: bool = False,
+                max_age: Optional[int] = Query(None, ge=0, le=86400),
+                composition: bool = False):
+    """
+    Return structured ETF/ETC data from Invesco.
+
+    - `language`: accepted for consistency; responses are always Spanish
+      (`language: "es"`) because only the es_ES account is used
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full Invesco position list
+    """
+    # Spanish account only in this change; the client returns language "es".
+    result = api_service.get_invesco(
+        isin, language="es", fresh=fresh,
+        max_age=max_age, include_composition=composition)
+
+    return _data_response(result)
+
+
+@router.get("/jpmorgan/{isin}")
+def get_jpmorgan(request: Request,
+                 isin: str,
+                 language: Optional[str] = None,
+                 fresh: bool = False,
+                 max_age: Optional[int] = Query(None, ge=0, le=86400),
+                 composition: bool = False):
+    """
+    Return structured ETF data from J.P. Morgan Asset Management.
+
+    - `language`: verified locales are es, en, de, fr, it, pt; falls back to
+      Accept-Language, then "es". Unsupported languages are served as "es".
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full J.P. Morgan position list
+    """
+    resolved_language = _resolve_jpmorgan_language(
+        language, request.headers.get("accept-language"))
+    result = api_service.get_jpmorgan(
+        isin, resolved_language, fresh=fresh, max_age=max_age,
+        include_composition=composition)
+
+    return _data_response(result)
+
+
+@router.get("/xtrackers/{isin}")
+def get_xtrackers(request: Request,
+                  isin: str,
+                  language: Optional[str] = None,
+                  fresh: bool = False,
+                  max_age: Optional[int] = Query(None, ge=0, le=86400),
+                  composition: bool = False):
+    """
+    Return structured ETF constituent data from Xtrackers (DWS).
+
+    - `language`: verified locales are en, es, it, de; falls back to
+      Accept-Language, then "en". An explicitly requested unsupported
+      language returns 400.
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full Xtrackers position list
+    """
+    resolved_language = _resolve_xtrackers_language(
+        language, request.headers.get("accept-language"))
+    result = api_service.get_xtrackers(
+        isin, resolved_language, fresh=fresh, max_age=max_age,
+        include_composition=composition)
+
+    return _data_response(result)
+
+
+@router.get("/wisdomtree/{isin}")
+def get_wisdomtree(request: Request,
+                   isin: str,
+                   language: Optional[str] = None,
+                   fresh: bool = False,
+                   max_age: Optional[int] = Query(None, ge=0, le=86400),
+                   composition: bool = False):
+    """
+    Return structured ETF data from WisdomTree.
+
+    - `language`: accepted for consistency; responses are always English
+      (`language: "en"`)
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the full WisdomTree position list
+    """
+    # English documents only in this change; the client returns language "en".
+    result = api_service.get_wisdomtree(
+        isin, language="en", fresh=fresh,
+        max_age=max_age, include_composition=composition)
+
+    return _data_response(result)
+
+
+@router.get("/bitwiseinvestments/{isin}")
+def get_bitwiseinvestments(request: Request,
+                           isin: str,
+                           crypto: str,
+                           language: Optional[str] = None,
+                           fresh: bool = False,
+                           max_age: Optional[int] = Query(None, ge=0, le=86400),
+                           composition: bool = False):
+    """
+    Return structured crypto ETC data from Bitwise Investments.
+
+    - `crypto`: required; cryptocurrency name or symbol (case-insensitive),
+      e.g. `Bitcoin`/`BTC`, `Ethereum`/`ETH`. Not cross-checked against ISIN.
+    - `language`: accepted for consistency; responses are always English
+      (`language: "en"`)
+    - `fresh=true`: bypass the PostgreSQL snapshot and the in-memory cache
+    - `max_age`: per-request TTL override in seconds (0-86400)
+    - `composition=true`: include the single position
+    """
+    # English documents only; the client returns language "en".
+    result = api_service.get_bitwiseinvestments(
+        isin, crypto, language="en", fresh=fresh,
+        max_age=max_age, include_composition=composition)
+
+    return _data_response(result)
+
+
 @router.get("/etf/{isin}/history")
 def get_history(request: Request,
                 isin: str,
@@ -375,9 +579,10 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="ETF Data API",
         description=(
-            "Structured JSON API for JustETF, Amundi and BlackRock/iShares "
-            "ETF data, backed by a PostgreSQL cache with TTL and live "
-            "upstream fallbacks."
+            "Structured JSON API for JustETF, Amundi, BlackRock/iShares, "
+            "Invesco, J.P. Morgan, Xtrackers, WisdomTree and Bitwise "
+            "Investments ETF/ETC data, backed by a "
+            "PostgreSQL cache with TTL and live upstream fallbacks."
         ),
         version=VERSION,
         lifespan=lifespan,

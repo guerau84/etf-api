@@ -1,0 +1,139 @@
+{
+  "fundData": {
+    "name": "Global Equity Multi-Factor",
+    "shareClass": {
+      "name": "JPM Global Equity Multi-Factor UCITS ETF - USD (acc)",
+      "displayName": "JPM Global Equity Multi-Factor UCITS ETF - USD (acc)",
+      "shortName": "JPM Global Equity Multi-Factor UCITS ETF",
+      "ticker": "JPGL",
+      "cusip": "IE00BJRCLL96",
+      "isin": null,
+      "categoryCode": "ETF",
+      "currencyCode": "USD",
+      "hedgedShareclassIndicator": "N",
+      "shareClassInceptionDate": "2021-03-18",
+      "distributionFrequency": "Accumulating",
+      "fees": {
+        "totalExpenseRatio": 0.19,
+        "ongoingCharge": 0.1907
+      }
+    },
+    "fundTypeCode": "N_ETF",
+    "aum": {
+      "value": 123456789.12
+    },
+    "benchmarkNames": [
+      "JP Morgan Diversified Factor Global Developed (Region Aware) Equity Index"
+    ],
+    "domicile": "Irlanda",
+    "fundCompany": {
+      "domicileCountryCode": "IE"
+    },
+    "stringValueWrapper": {
+      "fundIndicatorValue": "Article 6"
+    },
+    "replicationMethodTypeName": null,
+    "annualizedPerformanceReturns": [
+      {
+        "name": "JPM Global Equity Multi-Factor UCITS ETF - USD (acc)",
+        "oneYear": 0.138839,
+        "threeYears": 0.085432,
+        "fiveYears": null,
+        "tenYears": null
+      },
+      {
+        "name": "JP Morgan Diversified Factor Global Developed (Region Aware) Equity Index",
+        "oneYear": 0.125000,
+        "threeYears": 0.078000,
+        "fiveYears": null,
+        "tenYears": null
+      }
+    ],
+    "cumulativePerformanceReturns": [
+      {
+        "name": "JPM Global Equity Multi-Factor UCITS ETF - USD (acc)",
+        "ytd": 0.152340
+      }
+    ],
+    "dailyHoldingsAll": {
+      "data": [
+        {
+          "securityDescription": "APPLE INC",
+          "securityIsin": "US0378331005",
+          "securityCusip": null,
+          "marketValuePercent": 7.5659,
+          "country": "United States",
+          "currencyCode": "USD"
+        },
+        {
+          "securityDescription": "MICROSOFT CORP",
+          "securityIsin": "US5949181045",
+          "securityCusip": null,
+          "marketValuePercent": 6.2341,
+          "country": "United States",
+          "currencyCode": "USD"
+        },
+        {
+          "securityDescription": "NVIDIA CORP",
+          "securityIsin": "US67066G1040",
+          "securityCusip": null,
+          "marketValuePercent": 5.8923,
+          "country": "United States",
+          "currencyCode": "USD"
+        },
+        {
+          "securityDescription": "CASH",
+          "securityIsin": null,
+          "securityCusip": null,
+          "marketValuePercent": 2.1500,
+          "country": null,
+          "currencyCode": "USD"
+        },
+        {
+          "securityDescription": "Amazon.com Inc",
+          "securityIsin": "US0231351067",
+          "securityCusip": null,
+          "marketValuePercent": 0.350248,
+          "country": "United States",
+          "currencyCode": "USD"
+        }
+      ],
+      "effectiveDate": "2026-12-30"
+    },
+    "dailyHoldings": {
+      "data": [
+        {
+          "securityDescription": "APPLE INC",
+          "securityIsin": "US0378331005",
+          "securityCusip": null,
+          "marketValuePercent": 7.5659,
+          "country": "United States",
+          "currencyCode": "USD"
+        }
+      ]
+    },
+    "emeaRegionalBreakdown": {
+      "data": [
+        {"name": "EE.UU.", "value": 72.7},
+        {"name": "Japón", "value": 8.3},
+        {"name": "Reino Unido", "value": 5.1},
+        {"name": "Canadá", "value": 3.2},
+        {"name": "Francia", "value": 2.8},
+        {"name": "Total", "value": 100.0}
+      ],
+      "effectiveDate": "2026-11-30"
+    },
+    "emeaSectorBreakdown": {
+      "data": [
+        {"name": "Tecnología de la información", "value": 28.5},
+        {"name": "Salud", "value": 12.3},
+        {"name": "Consumo discrecional", "value": 10.8},
+        {"name": "Finanzas", "value": 9.2},
+        {"name": "Industriales", "value": 7.6},
+        {"name": "Total", "value": 100.0}
+      ],
+      "effectiveDate": "2026-11-30"
+    }
+  },
+  "error": null
+}
