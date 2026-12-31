@@ -1,0 +1,9 @@
+TODO:
+=====
+
+- [ ] Review the WisdomTree provider in `openspec/changes/add-wisdomtree-provider/`, focusing on the Cloudflare managed challenge for `www.wisdomtree.com/api/fund-holdings/{id}`:
+  - [ ] Test from the deployment environment whether the holdings endpoint returns JSON or a Cloudflare `403` challenge (`Cf-Mitigated: challenge`); do not add a bypass beyond browser-like headers.
+  - [ ] If Cloudflare blocks the request, verify the API still returns `200` with performance and identity, empty `holdings`/`composition`, and `null` for `num_holdings`, `top_10_weight_pct`, and `as_of_date`.
+  - [ ] Obtain a real holdings payload through a browser capture or from an environment that passes the challenge; pin the list wrapper, field names, date field, and weight unit (fraction vs. percent).
+  - [ ] Validate the parser against a trimmed fixture; malformed or unexpected payloads must be logged and degrade to empty holdings instead of failing or returning incorrect weights.
+  - [ ] Complete live smoke test 5.2 in `tasks.md`, including `?composition=true`.
