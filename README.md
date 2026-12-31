@@ -20,6 +20,7 @@ There are two versions of the software: one in Italian and one in English. Only 
 - BlackRock/iShares ETF provider exposed at `GET /blackrock/{identifier}` (ISIN or ticker, US and EMEA)
 - Invesco ETF/ETC provider exposed at `GET /invesco/{isin}` (ES account, ETFs and physical ETCs)
 - J.P. Morgan ETF provider exposed at `GET /jpmorgan/{isin}` (UCITS ETFs, multiple verified locales)
+- Xtrackers (DWS) ETF provider exposed at `GET /xtrackers/{isin}` (constituent .xlsx downloads, multiple locales)
 
 ## Issues
 - Unfortunately, it's not possible to determine if an ISIN exists or not. If the ISIN does not exist, the program will encounter a general error.
@@ -115,6 +116,8 @@ postgres_store.store_invesco_snapshot(data)    # upsert one normalized Invesco d
 postgres_store.get_invesco_snapshot("IE00BFZXGZ54", "es")  # read it back
 postgres_store.store_jpmorgan_snapshot(data)   # upsert one normalized J.P. Morgan document
 postgres_store.get_jpmorgan_snapshot("IE00BJRCLL96", "es")  # read it back
+postgres_store.store_xtrackers_snapshot(data)  # upsert one normalized Xtrackers document
+postgres_store.get_xtrackers_snapshot("LU0274208692", "en")  # read it back
 postgres_store.history("IE00B4L5Y983")         # all stored scrapes (trend analysis)
 postgres_store.close_pool()             # close the pool on shutdown
 ```
@@ -141,6 +144,7 @@ at the store boundary, so the JSON response shape does not change.
 | `blackrock_snapshots` | one normalized BlackRock/iShares document per ISIN+language | `(isin, language)` |
 | `invesco_snapshots` | one normalized Invesco document per ISIN+language | `(isin, language)` |
 | `jpmorgan_snapshots` | one normalized J.P. Morgan document per ISIN+language | `(isin, language)` |
+| `xtrackers_snapshots` | one normalized Xtrackers document per ISIN+language | `(isin, language)` |
 
 
 ## HTTP API (FastAPI)
@@ -165,7 +169,7 @@ uvicorn api:app --app-dir src --reload
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | Service info + link to `/docs` |
-| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, invesco_timeout, version}` |
+| GET | `/health` | `{status, database_configured, database, cache_ttl, sources, amundi_timeout, blackrock_timeout, invesco_timeout, jpmorgan_timeout, xtrackers_timeout, version}` |
 | GET | `/languages` | `{"languages":["en","it"],"default":"en"}` |
 | GET | `/etf/{isin}` | Structured ETF data (same shape as `getDataDict()`) |
 | GET | `/etf/{isin}/history` | Scrape history from PostgreSQL (newest first) |
@@ -176,6 +180,7 @@ uvicorn api:app --app-dir src --reload
 | GET | `/blackrock/{identifier}` | Structured ETF data from BlackRock/iShares (ISIN or ticker) |
 | GET | `/invesco/{isin}` | Structured ETF/ETC data from Invesco |
 | GET | `/jpmorgan/{isin}` | Structured ETF data from J.P. Morgan Asset Management |
+| GET | `/xtrackers/{isin}` | Structured ETF constituent data from Xtrackers (DWS) |
 
 `/etf/{isin}` query parameters:
 
@@ -521,10 +526,69 @@ The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
 `jpmorgan_snapshots`, per-key locking (`("jpmorgan", isin, language)`) and
 shared upstream concurrency budget as the other providers.
 
+### Xtrackers endpoint
+
+`GET /xtrackers/{isin}` retrieves constituent (holdings) data directly from
+Xtrackers (DWS). It is independent from `/etf/{isin}`, `/amundi/{isin}`,
+`/blackrock/{identifier}`, `/invesco/{isin}` and `/jpmorgan/{isin}`; a failure
+on one source never affects the others. The `{isin}` must be a 12-character
+ISIN.
+
+Xtrackers publishes its constituent list as an `.xlsx` download per ISIN at
+`etf.deutsche-am.com/etfdata/export/{locale}/excel/product/constituent/{isin}`.
+The API downloads the workbook, parses it with pandas (openpyxl engine) and
+normalises the positions into the stable API shape. The workbook carries no
+fund name, ticker, TER, AUM or performance, so `name`, `ticker` and `url` are
+`null` and `characteristics`/`performance` are `{}` in v1.
+
+**Locale mapping.** The `language` parameter maps by primary subtag to an
+export locale: `en` → `GBR/ENG`, `es` → `ESP/SPA`, `it` → `ITA/ITA`, `de` →
+`DEU/DEU`. Only the country/industry/security-type labels change per locale.
+Without an explicit language, the first supported `Accept-Language` tag is
+used, falling back to `en`; an explicitly requested unsupported language
+returns `400`.
+
+**Error mapping.** Xtrackers answers unknown or non-Xtrackers ISINs with an
+HTML error page (HTTP 500), not an `.xlsx`; the API detects the non-workbook
+body and maps it to `404`. A malformed workbook maps to `502` and timeouts to
+`504`.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `language` | Verified locales: `en`, `es`, `it`, `de`; falls back to `Accept-Language`, then `en`. Explicit unsupported language returns `400` |
+| `fresh` | `true` bypasses both the PostgreSQL snapshot and the in-memory cache |
+| `max_age` | Per-request TTL override in seconds (`0`–`86400`) |
+| `composition` | `true` includes the full Xtrackers position list; the default is `null` |
+
+```bash
+curl -s "http://localhost:8000/xtrackers/LU0274208692" | jq
+curl -s "http://localhost:8000/xtrackers/LU0274208692?language=es" | jq
+curl -s "http://localhost:8000/xtrackers/LU0274208692?composition=true" | jq
+curl -s -i "http://localhost:8000/xtrackers/LU0274208692?fresh=true"
+```
+
+The response contains `isin`, `product_id` (the ISIN), `name` (`null` in v1),
+`ticker` (`null`), `url` (`null`), `language` (the canonical language),
+`as_of_date` (from the workbook sheet name), `characteristics` (`{}` in v1),
+`num_holdings`, `top_10_weight_pct`, `holdings` (top ten), `countries` and
+`sectors` (top five), `performance` (`{}` in v1), `composition` and
+`scraped_at`.
+
+Holdings positions carry `name`, `isin`, `weight_pct`, `sector`, `country` and
+`currency`. Composition positions additionally include `exchange`, `rating`,
+`primary_listing` and `security_type`. Weights are converted from fractions
+to percentages (×100, rounded to two decimals) and sorted descending.
+
+The endpoint uses the same metadata headers (`X-Data-Source`, `X-Cached-At`,
+`Cache-Control`), cache-first strategy, best-effort persistence in
+`xtrackers_snapshots`, per-key locking (`("xtrackers", isin, language)`) and
+shared upstream concurrency budget as the other providers.
+
 ### Catalog endpoint
 
 `GET /catalog` lists every ETF already stored in PostgreSQL across the JustETF,
-Amundi, BlackRock, Invesco and J.P. Morgan snapshot tables. It is served only from the database and
+Amundi, BlackRock, Invesco, J.P. Morgan and Xtrackers snapshot tables. It is
+served only from the database and
 never calls an upstream source, so it is the discovery endpoint for the cached
 catalog. Items are deduplicated by ISIN (one item per ISIN even when several
 sources or languages store it) and ordered by ISIN:
@@ -557,13 +621,14 @@ An empty catalog is `200` with `count: 0`; a missing or unreachable database is
    served instantly (`X-Data-Source: cache`). JustETF snapshots live in `etfs`;
    Amundi snapshots live in `amundi_snapshots`; BlackRock snapshots live in
    `blackrock_snapshots`; Invesco snapshots live in `invesco_snapshots`;
-   J.P. Morgan snapshots live in `jpmorgan_snapshots`.
+   J.P. Morgan snapshots live in `jpmorgan_snapshots`; Xtrackers snapshots
+   live in `xtrackers_snapshots`.
 2. **In-memory cache** — parsed pages/documents are kept per process and per
    source with the same TTL.
 3. **Live fetch** — only when both caches are stale; the result is stored in
    PostgreSQL best-effort. A database outage never breaks `/etf/{isin}`,
-   `/amundi/{isin}`, `/blackrock/{identifier}`, `/invesco/{isin}` or
-   `/jpmorgan/{isin}`.
+   `/amundi/{isin}`, `/blackrock/{identifier}`, `/invesco/{isin}`,
+   `/jpmorgan/{isin}` or `/xtrackers/{isin}`.
 
 Simultaneous requests for the same `(source, isin, language)` are serialized to
 avoid cache stampedes, and at most `ETF_API_SCRAPE_CONCURRENCY` upstream requests
@@ -573,8 +638,8 @@ run at once. If the queue is saturated the API returns `503` with `Retry-After`.
 | Case | HTTP |
 |------|------|
 | Invalid ISIN/ticker format, unsupported language, or ambiguous ticker without `region` | `400` |
-| ISIN/ticker not found on JustETF, Amundi, BlackRock/iShares, Invesco or J.P. Morgan | `404` |
-| JustETF, Amundi, iShares, Invesco or J.P. Morgan timeout | `504` |
+| ISIN/ticker not found on JustETF, Amundi, BlackRock/iShares, Invesco, J.P. Morgan or Xtrackers | `404` |
+| JustETF, Amundi, iShares, Invesco, J.P. Morgan or Xtrackers timeout | `504` |
 | Other upstream failure (403/5xx/network/malformed) | `502` |
 | Database unavailable on `/etf/{isin}/history` or `/catalog` | `503` |
 | Upstream queue saturated | `503` + `Retry-After` |
@@ -603,6 +668,8 @@ the real environment:
 | `INVESCO_CA_BUNDLE` | — | Custom CA bundle for Invesco TLS (certifi is the default) |
 | `JPMORGAN_API_TIMEOUT` | `30` | J.P. Morgan request timeout in seconds |
 | `JPMORGAN_CA_BUNDLE` | — | Custom CA bundle for J.P. Morgan TLS (certifi is the default) |
+| `XTRACKERS_API_TIMEOUT` | `30` | Xtrackers request timeout in seconds |
+| `XTRACKERS_CA_BUNDLE` | — | Custom CA bundle for Xtrackers TLS (certifi is the default) |
 | `DATABASE_URL` | — | Aiven Service URI (or `PGHOST`/`PG*` fallback) |
 | `DB_POOL_MIN` | `1` | Minimum pooled PostgreSQL connections |
 | `DB_POOL_MAX` | `5` | Maximum pooled PostgreSQL connections |
@@ -628,10 +695,11 @@ the real environment:
 pip install -r requirements-dev.txt
 python -m pytest tests
 ```
-The tests are network-free: the scraper, Amundi, BlackRock, Invesco and
-J.P. Morgan clients and the PostgreSQL store are mocked (with trimmed
-iShares catalog/holdings fixtures, Invesco share-class/holdings fixtures
-and J.P. Morgan product-data fixtures).
+The tests are network-free: the scraper, Amundi, BlackRock, Invesco,
+J.P. Morgan and Xtrackers clients and the PostgreSQL store are mocked (with
+trimmed iShares catalog/holdings fixtures, Invesco share-class/holdings
+fixtures, J.P. Morgan product-data fixtures and Xtrackers openpyxl-generated
+workbooks).
 Set `POSTGRES_TEST_DATABASE_URL` to also run the opt-in integration test
 against a real database.
 
