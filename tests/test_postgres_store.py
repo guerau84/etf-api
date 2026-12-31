@@ -44,6 +44,8 @@ class FakeCursor:
             self._rows = list(self.pool.amundi_rows)
         elif "FROM blackrock_snapshots" in normalized:
             self._rows = list(self.pool.blackrock_rows)
+        elif "FROM invesco_snapshots" in normalized:
+            self._rows = list(self.pool.invesco_rows)
         else:
             self._rows = []
 
@@ -94,6 +96,7 @@ class FakePool:
         self.history_rows = []
         self.amundi_rows = []
         self.blackrock_rows = []
+        self.invesco_rows = []
         self.catalog_rows = []
 
     def connection(self):
@@ -218,11 +221,12 @@ _SCHEMA_SQL_PATH = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 def test_schema_sql_defines_all_tables_and_indexes():
     sql = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
 
-    assert sql.count("CREATE TABLE IF NOT EXISTS") == 7
-    assert sql.count("CREATE INDEX IF NOT EXISTS") == 4
-    assert sql.count("TIMESTAMPTZ") >= 7
+    assert sql.count("CREATE TABLE IF NOT EXISTS") == 8
+    assert sql.count("CREATE INDEX IF NOT EXISTS") == 5
+    assert sql.count("TIMESTAMPTZ") >= 8
     for table in ("etfs", "etf_holdings", "etf_countries", "etf_sectors",
-                  "scrape_history", "amundi_snapshots", "blackrock_snapshots"):
+                  "scrape_history", "amundi_snapshots", "blackrock_snapshots",
+                  "invesco_snapshots"):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in sql
 
 
@@ -418,10 +422,11 @@ def test_list_catalog_aggregates_three_sources(fake_pool):
     sql, params = fake_pool.statements[0]
     normalized = " ".join(sql.split())
     # One UNION ALL branch per source table.
-    assert normalized.count("UNION ALL") == 2
+    assert normalized.count("UNION ALL") == 3
     assert "FROM etfs" in normalized
     assert "FROM amundi_snapshots" in normalized
     assert "FROM blackrock_snapshots" in normalized
+    assert "FROM invesco_snapshots" in normalized
     # JSONB ticker/name extraction for the snapshot tables.
     assert "data->>'ticker'" in normalized
     assert "data->>'name'" in normalized
@@ -695,6 +700,102 @@ def test_get_blackrock_snapshot_returns_minus_one_on_database_error(monkeypatch)
     monkeypatch.setattr(postgres_store, "_get_pool", boom)
 
     assert postgres_store.get_blackrock_snapshot("IE00B4L5Y983", "en") == -1
+
+
+# =============================================================================
+# Invesco snapshots
+# =============================================================================
+
+def _invesco_document(**overrides):
+    document = {
+        "isin": "IE00BFZXGZ54",
+        "language": "es",
+        "name": "Invesco EQQQ Nasdaq-100 UCITS ETF Acc",
+        "ticker": "EQAC",
+        "product_id": "IE00BFZXGZ54",
+        "composition": [{"name": "APPLE INC", "weight_pct": 7.57}],
+        "scraped_at": "2026-11-07T10:00:00Z",
+    }
+    document.update(overrides)
+    return document
+
+
+def test_store_invesco_snapshot_upserts_jsonb(fake_pool):
+    document = _invesco_document()
+
+    assert postgres_store.store_invesco_snapshot(document) == 0
+    assert fake_pool.commits == 1
+
+    sql, params = fake_pool.statements[0]
+    assert "INSERT INTO invesco_snapshots" in sql
+    assert "ON CONFLICT (isin, language) DO UPDATE SET" in sql
+    assert "data = EXCLUDED.data" in sql
+    assert params[0] == "IE00BFZXGZ54"
+    assert params[1] == "es"
+    assert isinstance(params[2], postgres_store.Jsonb)
+    assert params[2].obj == document
+    assert isinstance(params[3], datetime)
+    assert params[3].tzinfo is not None
+
+
+def test_store_invesco_snapshot_rejects_invalid_data(fake_pool):
+    assert postgres_store.store_invesco_snapshot({"isin": ""}) == -1
+    assert fake_pool.connections == 0
+
+
+def test_store_invesco_snapshot_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.store_invesco_snapshot(_invesco_document()) == -1
+
+
+def test_get_invesco_snapshot_round_trips_document(fake_pool):
+    document = _invesco_document()
+    fake_pool.invesco_rows = [{
+        "data": document,
+        "scraped_at": datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc),
+    }]
+
+    result = postgres_store.get_invesco_snapshot("ie00bfzxgz54", "ES")
+
+    assert result == document
+    assert result["scraped_at"] == "2026-11-07T10:00:00Z"
+    sql, params = fake_pool.statements[0]
+    assert "FROM invesco_snapshots" in sql
+    assert params == ("IE00BFZXGZ54", "es")
+
+
+def test_get_invesco_snapshot_accepts_json_text(fake_pool):
+    document = _invesco_document()
+    fake_pool.invesco_rows = [{
+        "data": json.dumps(document, ensure_ascii=False),
+        "scraped_at": datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc),
+    }]
+
+    result = postgres_store.get_invesco_snapshot("IE00BFZXGZ54", "es")
+
+    assert result == document
+
+
+def test_get_invesco_snapshot_returns_none_when_missing(fake_pool):
+    fake_pool.invesco_rows = []
+    assert postgres_store.get_invesco_snapshot("IE00BFZXGZ54", "es") is None
+
+
+def test_get_invesco_snapshot_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.get_invesco_snapshot("IE00BFZXGZ54", "es") == -1
 
 
 # =============================================================================

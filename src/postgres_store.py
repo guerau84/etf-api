@@ -40,6 +40,7 @@ assumes the tables already exist and never creates them):
 - scrape_history  one row per scrape (historical trend analysis)
 - amundi_snapshots one JSONB document per (isin, language) from Amundi
 - blackrock_snapshots one JSONB document per (isin, language) from BlackRock
+- invesco_snapshots one JSONB document per (isin, language) from Invesco
 """
 import json
 import os
@@ -674,6 +675,97 @@ def get_blackrock_snapshot(isin: str, language: str) -> Union[Dict, None, int]:
     return document
 
 
+def store_invesco_snapshot(data: Dict) -> int:
+    """
+    Persist one normalised Invesco document as a JSONB snapshot.
+
+    Returns 0 on success, 0 (skipped, with a warning) when the database is not
+    configured, -1 on failure. Persistence is always best-effort for the API.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    if not isinstance(data, dict) or not data.get("isin") \
+            or not data.get("language"):
+        print("ERROR: store_invesco_snapshot requires a dict with at least "
+              "'isin' and 'language'")
+        return -1
+
+    isin = str(data["isin"]).upper()
+    language = str(data["language"]).lower()
+    scraped_at = _to_timestamp(data.get("scraped_at"))
+    if scraped_at is None:
+        scraped_at = datetime.now(timezone.utc)
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO invesco_snapshots "
+                    "(isin, language, data, scraped_at) "
+                    "VALUES (%s, %s, %s, %s) "
+                    "ON CONFLICT (isin, language) DO UPDATE SET "
+                    "data = EXCLUDED.data, scraped_at = EXCLUDED.scraped_at",
+                    (isin, language, Jsonb(data), scraped_at))
+        return 0
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while storing Invesco snapshot: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while storing Invesco snapshot: {e}")
+        return -1
+
+
+def get_invesco_snapshot(isin: str, language: str) -> Union[Dict, None, int]:
+    """
+    Read the latest Invesco snapshot for (isin, language).
+
+    Returns the JSON document with an ISO-8601 `scraped_at`, None when missing,
+    or -1 on failure. The document is stored whole, so the response shape is
+    preserved exactly across the database round-trip.
+    """
+    if not is_configured():
+        _warn_missing_credentials()
+        return 0
+
+    isin = isin.upper()
+    language = language.lower()
+
+    try:
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT data, scraped_at FROM invesco_snapshots "
+                    "WHERE isin = %s AND language = %s",
+                    (isin, language))
+                row = cur.fetchone()
+    except psycopg.Error as e:
+        print(f"ERROR: PostgreSQL error while reading Invesco snapshot: {e}")
+        return -1
+    except Exception as e:
+        print(f"ERROR: Unexpected error while reading Invesco snapshot: {e}")
+        return -1
+
+    if not row:
+        return None
+    document = row["data"]
+    if isinstance(document, str):
+        try:
+            document = json.loads(document)
+        except ValueError:
+            print("ERROR: Stored Invesco snapshot is not valid JSON")
+            return -1
+    if not isinstance(document, dict):
+        print("ERROR: Stored Invesco snapshot is not a JSON object")
+        return -1
+    document = dict(document)
+    document["scraped_at"] = _to_iso_utc(row["scraped_at"])
+    return document
+
+
 def history(isin: str, language: Optional[str] = None) -> Union[List[Dict], None, int]:
     """
     Return the scrape_history rows for an ISIN (optionally filtered by
@@ -725,6 +817,9 @@ WITH catalog AS (
     UNION ALL
     SELECT isin, data->>'ticker', data->>'name', 'blackrock', scraped_at
       FROM blackrock_snapshots
+    UNION ALL
+    SELECT isin, data->>'ticker', data->>'name', 'invesco', scraped_at
+      FROM invesco_snapshots
 ),
 aggregated AS (
     SELECT isin,

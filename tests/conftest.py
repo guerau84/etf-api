@@ -351,17 +351,20 @@ def reset_state():
     """
     import amundi_client
     import blackrock_client
+    import invesco_client
     import JustETFScraper_modern as scraper
 
     scraper.clear_cache()
     amundi_client.clear_cache()
     blackrock_client.clear_cache()
     blackrock_client.clear_catalog_cache()
+    invesco_client.clear_cache()
     yield
     scraper.clear_cache()
     amundi_client.clear_cache()
     blackrock_client.clear_cache()
     blackrock_client.clear_catalog_cache()
+    invesco_client.clear_cache()
 
 
 @pytest.fixture
