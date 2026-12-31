@@ -100,6 +100,14 @@ CREATE TABLE IF NOT EXISTS invesco_snapshots (
     PRIMARY KEY (isin, language)
 );
 
+CREATE TABLE IF NOT EXISTS jpmorgan_snapshots (
+    isin        TEXT NOT NULL,
+    language    TEXT NOT NULL,
+    data        JSONB NOT NULL,
+    scraped_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (isin, language)
+);
+
 CREATE INDEX IF NOT EXISTS idx_etfs_scraped_at
     ON etfs (scraped_at);
 
@@ -114,3 +122,6 @@ CREATE INDEX IF NOT EXISTS idx_blackrock_snapshots_scraped_at
 
 CREATE INDEX IF NOT EXISTS idx_invesco_snapshots_scraped_at
     ON invesco_snapshots (scraped_at);
+
+CREATE INDEX IF NOT EXISTS idx_jpmorgan_snapshots_scraped_at
+    ON jpmorgan_snapshots (scraped_at);

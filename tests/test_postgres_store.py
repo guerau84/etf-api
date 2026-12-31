@@ -46,6 +46,8 @@ class FakeCursor:
             self._rows = list(self.pool.blackrock_rows)
         elif "FROM invesco_snapshots" in normalized:
             self._rows = list(self.pool.invesco_rows)
+        elif "FROM jpmorgan_snapshots" in normalized:
+            self._rows = list(self.pool.jpmorgan_rows)
         else:
             self._rows = []
 
@@ -97,6 +99,7 @@ class FakePool:
         self.amundi_rows = []
         self.blackrock_rows = []
         self.invesco_rows = []
+        self.jpmorgan_rows = []
         self.catalog_rows = []
 
     def connection(self):
@@ -221,12 +224,12 @@ _SCHEMA_SQL_PATH = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 def test_schema_sql_defines_all_tables_and_indexes():
     sql = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
 
-    assert sql.count("CREATE TABLE IF NOT EXISTS") == 8
-    assert sql.count("CREATE INDEX IF NOT EXISTS") == 5
-    assert sql.count("TIMESTAMPTZ") >= 8
+    assert sql.count("CREATE TABLE IF NOT EXISTS") == 9
+    assert sql.count("CREATE INDEX IF NOT EXISTS") == 6
+    assert sql.count("TIMESTAMPTZ") >= 9
     for table in ("etfs", "etf_holdings", "etf_countries", "etf_sectors",
                   "scrape_history", "amundi_snapshots", "blackrock_snapshots",
-                  "invesco_snapshots"):
+                  "invesco_snapshots", "jpmorgan_snapshots"):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in sql
 
 
@@ -422,11 +425,12 @@ def test_list_catalog_aggregates_three_sources(fake_pool):
     sql, params = fake_pool.statements[0]
     normalized = " ".join(sql.split())
     # One UNION ALL branch per source table.
-    assert normalized.count("UNION ALL") == 3
+    assert normalized.count("UNION ALL") == 4
     assert "FROM etfs" in normalized
     assert "FROM amundi_snapshots" in normalized
     assert "FROM blackrock_snapshots" in normalized
     assert "FROM invesco_snapshots" in normalized
+    assert "FROM jpmorgan_snapshots" in normalized
     # JSONB ticker/name extraction for the snapshot tables.
     assert "data->>'ticker'" in normalized
     assert "data->>'name'" in normalized
@@ -799,8 +803,104 @@ def test_get_invesco_snapshot_returns_minus_one_on_database_error(monkeypatch):
 
 
 # =============================================================================
-# Pool lifecycle
+# J.P. Morgan snapshots
 # =============================================================================
+
+def _jpmorgan_document(**overrides):
+    document = {
+        "isin": "IE00BJRCLL96",
+        "language": "es",
+        "name": "JPM Global Equity Multi-Factor UCITS ETF - USD (acc)",
+        "ticker": "JPGL",
+        "product_id": "IE00BJRCLL96",
+        "composition": [{"name": "APPLE INC", "weight_pct": 7.57}],
+        "scraped_at": "2026-11-07T10:00:00Z",
+    }
+    document.update(overrides)
+    return document
+
+
+def test_store_jpmorgan_snapshot_upserts_jsonb(fake_pool):
+    document = _jpmorgan_document()
+
+    assert postgres_store.store_jpmorgan_snapshot(document) == 0
+    assert fake_pool.commits == 1
+
+    sql, params = fake_pool.statements[0]
+    assert "INSERT INTO jpmorgan_snapshots" in sql
+    assert "ON CONFLICT (isin, language) DO UPDATE SET" in sql
+    assert "data = EXCLUDED.data" in sql
+    assert params[0] == "IE00BJRCLL96"
+    assert params[1] == "es"
+    assert isinstance(params[2], postgres_store.Jsonb)
+    assert params[2].obj == document
+    assert isinstance(params[3], datetime)
+    assert params[3].tzinfo is not None
+
+
+def test_store_jpmorgan_snapshot_rejects_invalid_data(fake_pool):
+    assert postgres_store.store_jpmorgan_snapshot({"isin": ""}) == -1
+    assert fake_pool.connections == 0
+
+
+def test_store_jpmorgan_snapshot_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.store_jpmorgan_snapshot(_jpmorgan_document()) == -1
+
+
+def test_get_jpmorgan_snapshot_round_trips_document(fake_pool):
+    document = _jpmorgan_document()
+    fake_pool.jpmorgan_rows = [{
+        "data": document,
+        "scraped_at": datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc),
+    }]
+
+    result = postgres_store.get_jpmorgan_snapshot("ie00bjrcll96", "ES")
+
+    assert result == document
+    assert result["scraped_at"] == "2026-11-07T10:00:00Z"
+    sql, params = fake_pool.statements[0]
+    assert "FROM jpmorgan_snapshots" in sql
+    assert params == ("IE00BJRCLL96", "es")
+
+
+def test_get_jpmorgan_snapshot_accepts_json_text(fake_pool):
+    document = _jpmorgan_document()
+    fake_pool.jpmorgan_rows = [{
+        "data": json.dumps(document, ensure_ascii=False),
+        "scraped_at": datetime(2026, 11, 7, 10, 0, 0, tzinfo=timezone.utc),
+    }]
+
+    result = postgres_store.get_jpmorgan_snapshot("IE00BJRCLL96", "es")
+
+    assert result == document
+
+
+def test_get_jpmorgan_snapshot_returns_none_when_missing(fake_pool):
+    fake_pool.jpmorgan_rows = []
+    assert postgres_store.get_jpmorgan_snapshot("IE00BJRCLL96", "es") is None
+
+
+def test_get_jpmorgan_snapshot_returns_minus_one_on_database_error(monkeypatch):
+    monkeypatch.setattr(postgres_store, "is_configured", lambda: True)
+
+    def boom():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(postgres_store, "_get_pool", boom)
+
+    assert postgres_store.get_jpmorgan_snapshot("IE00BJRCLL96", "es") == -1
+
+
+# =============================================================================
+# Pool lifecycle
+# =============================================================================================================================================
 
 def test_close_pool_is_idempotent(monkeypatch):
     closed = []
