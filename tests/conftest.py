@@ -353,6 +353,7 @@ def reset_state():
     import blackrock_client
     import invesco_client
     import jpmorgan_client
+    import xtrackers_client
     import JustETFScraper_modern as scraper
 
     scraper.clear_cache()
@@ -361,6 +362,7 @@ def reset_state():
     blackrock_client.clear_catalog_cache()
     invesco_client.clear_cache()
     jpmorgan_client.clear_cache()
+    xtrackers_client.clear_cache()
     yield
     scraper.clear_cache()
     amundi_client.clear_cache()
@@ -368,6 +370,7 @@ def reset_state():
     blackrock_client.clear_catalog_cache()
     invesco_client.clear_cache()
     jpmorgan_client.clear_cache()
+    xtrackers_client.clear_cache()
 
 
 @pytest.fixture
